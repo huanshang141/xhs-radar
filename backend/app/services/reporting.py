@@ -1,0 +1,372 @@
+"""Periodic report generation, candidate deduplication, and notification dispatch."""
+
+from __future__ import annotations
+
+from collections.abc import Awaitable, Callable
+from datetime import UTC, datetime, timedelta
+from typing import Any
+
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.llm.registry import llm_registry
+from app.llm.summarizer import TopicSummarizer
+from app.models.entities import (
+    LLMProvider,
+    Note,
+    NotificationChannel,
+    Report,
+    ReportItem,
+    Topic,
+    TopicNote,
+)
+from app.models.schemas import ReportItemOut, ReportOut, redact_sensitive_text
+from app.notifications.base import NotificationPayload
+from app.notifications.registry import notification_registry
+from app.services.prompts import get_app_locale, get_prompt_settings
+from app.services.trends import ensure_utc
+
+
+class NoCandidateNotesError(ValueError):
+    """Raised when no candidate notes match the report window/deduplication criteria."""
+
+
+async def select_report_candidates(
+    session: AsyncSession,
+    *,
+    topic_id: int | None = None,
+    days: int = 7,
+    include_already_reported: bool = False,
+) -> list[Note]:
+    now = datetime.now(UTC)
+    cutoff = now - timedelta(days=max(days, 1))
+
+    if topic_id is not None:
+        stmt = (
+            select(Note)
+            .join(TopicNote, TopicNote.note_id == Note.id)
+            .where(
+                TopicNote.topic_id == topic_id,
+                Note.last_seen_at >= cutoff,
+            )
+        )
+        if not include_already_reported:
+            stmt = stmt.where(TopicNote.last_reported_at.is_(None))
+    else:
+        stmt = select(Note).where(Note.last_seen_at >= cutoff)
+        if not include_already_reported:
+            stmt = stmt.where(Note.last_reported_at.is_(None))
+
+    stmt = stmt.order_by(Note.latest_heat_score.desc(), Note.last_seen_at.desc())
+    return list((await session.execute(stmt)).scalars().all())
+
+
+async def dispatch_report(
+    session: AsyncSession,
+    report: Report,
+    *,
+    channel_ids: list[int] | None = None,
+    dry_run: bool = False,
+) -> list[dict[str, Any]]:
+    stmt = select(NotificationChannel)
+    if channel_ids is not None:
+        if not channel_ids:
+            return []
+        stmt = stmt.where(NotificationChannel.id.in_(channel_ids))
+    else:
+        stmt = stmt.where(NotificationChannel.enabled.is_(True))
+
+    channels = list((await session.execute(stmt)).scalars().all())
+    if not channels:
+        return []
+
+    # Load linked notes for note_links payload
+    items_stmt = (
+        select(ReportItem, Note)
+        .join(Note, Note.id == ReportItem.note_id)
+        .where(ReportItem.report_id == report.id)
+        .order_by(ReportItem.rank.asc())
+    )
+    item_rows = (await session.execute(items_stmt)).all()
+    note_links = [
+        {"title": note.title or note.platform_note_id, "url": note.note_url}
+        for _, note in item_rows
+    ]
+
+    payload = NotificationPayload(
+        report_id=report.id,
+        title=report.title,
+        summary_markdown=report.summary_markdown,
+        structured_json=dict(report.structured_json or {}),
+        note_links=note_links,
+        created_at=ensure_utc(report.created_at) or datetime.now(UTC),
+    )
+
+    results: list[dict[str, Any]] = []
+    success_count = 0
+    fail_count = 0
+    now = datetime.now(UTC)
+
+    for ch in channels:
+        config = dict(ch.config_json or {})
+        if ch.webhook_format and "webhook_format" not in config:
+            config["webhook_format"] = ch.webhook_format
+        try:
+            adapter = notification_registry.get(ch.channel_type)
+            send_res = await adapter.send(payload, config, dry_run=dry_run)
+            entry = {
+                "channel_id": ch.id,
+                "channel_name": ch.name,
+                "channel_type": ch.channel_type,
+                "ok": True,
+                "dry_run": dry_run,
+                "timestamp": now.isoformat(),
+                "detail": send_res,
+            }
+            if not dry_run:
+                ch.last_sent_at = now
+                ch.last_error = None
+            success_count += 1
+        except Exception as exc:
+            safe_err = redact_sensitive_text(str(exc))
+            entry = {
+                "channel_id": ch.id,
+                "channel_name": ch.name,
+                "channel_type": ch.channel_type,
+                "ok": False,
+                "dry_run": dry_run,
+                "timestamp": now.isoformat(),
+                "error": safe_err,
+            }
+            if not dry_run:
+                ch.last_error = safe_err
+            fail_count += 1
+        results.append(entry)
+
+    existing_log = list(report.dispatch_log_json or [])
+    report.dispatch_log_json = existing_log + results
+    if not dry_run:
+        if fail_count == 0 and success_count > 0:
+            report.dispatch_status = "dispatched"
+        elif success_count > 0 and fail_count > 0:
+            report.dispatch_status = "partial_failed"
+        elif fail_count > 0:
+            report.dispatch_status = "failed"
+
+    await session.flush()
+    return results
+
+
+async def generate_report(
+    session: AsyncSession,
+    *,
+    topic_id: int | None = None,
+    days: int = 7,
+    include_already_reported: bool = False,
+    channel_ids: list[int] | None = None,
+    dispatch_all_enabled: bool = False,
+    dry_run: bool = False,
+    allow_extractive_fallback: bool = False,
+    custom_prompt_override: str | None = None,
+    progress_cb: Callable[[str, int, str], Awaitable[None]] | None = None,
+) -> Report:
+    async def _emit(stage: str, pct: int, msg: str) -> None:
+        if progress_cb is not None:
+            await progress_cb(stage, pct, msg)
+
+    locale = await get_app_locale(session)
+    prompt_cfg = await get_prompt_settings(session)
+
+    topic: Topic | None = None
+    topic_name = "全主题综合简报" if locale != "en-US" else "Cross-Topic Digest"
+    if topic_id is not None:
+        topic = await session.get(Topic, topic_id)
+        if topic is None:
+            raise LookupError(f"Topic {topic_id} not found")
+        topic_name = topic.name
+
+    await _emit("loading_notes", 15, "正在筛选候选笔记与计算热度排序...")
+    candidates = await select_report_candidates(
+        session,
+        topic_id=topic_id,
+        days=days,
+        include_already_reported=include_already_reported,
+    )
+    if not candidates:
+        raise NoCandidateNotesError(
+            f"No candidate notes found for '{topic_name}' in the last {days} days"
+        )
+
+    now = datetime.now(UTC)
+    period_start = now - timedelta(days=max(days, 1))
+    period_end = now
+
+    # Resolve active LLM provider
+    llm_stmt = (
+        select(LLMProvider)
+        .where(LLMProvider.is_active.is_(True))
+        .order_by(LLMProvider.id.desc())
+        .limit(1)
+    )
+    provider = (await session.execute(llm_stmt)).scalar_one_or_none()
+    adapter = None
+    provider_name = None
+    model_name = None
+    if provider is not None:
+        provider_name = provider.name
+        model_name = provider.model
+        adapter = llm_registry.create(
+            provider.provider_type,
+            base_url=provider.base_url,
+            api_key=provider.api_key,
+            model=provider.model,
+            temperature=provider.temperature,
+            max_tokens=provider.max_tokens,
+        )
+
+    await _emit(
+        "calling_llm",
+        45,
+        f"正在调用模型生成情报摘要（共 {len(candidates)} 篇候选笔记）...",
+    )
+    summarizer = TopicSummarizer()
+    try:
+        summary_output, summary_markdown = await summarizer.summarize(
+            topic_name,
+            candidates,
+            adapter,
+            allow_extractive_fallback=allow_extractive_fallback,
+            system_prompt=prompt_cfg["system_prompt"],
+            user_prompt_template=prompt_cfg["user_prompt_template"],
+            topic_custom_prompt=topic.custom_prompt if topic else None,
+            custom_prompt_override=custom_prompt_override,
+            keywords=topic.keywords_json if topic else None,
+            period_days=days,
+            locale=locale,
+        )
+    finally:
+        if adapter is not None and hasattr(adapter, "aclose"):
+            await adapter.aclose()  # type: ignore[attr-defined]
+
+    highlight_reason_by_nid: dict[str, str] = {}
+    for h in summary_output.user_interest_highlights:
+        nid = str(h.get("note_id") or "").strip()
+        if nid and h.get("why_relevant"):
+            highlight_reason_by_nid[nid] = str(h["why_relevant"])
+
+    prompt_ver_id = prompt_cfg.get("active_version_id")
+    prompt_ver_num = prompt_cfg.get("active_version")
+    prompt_ver_name = prompt_cfg.get("active_version_name")
+    prompt_ver_label = (
+        f"v{prompt_ver_num} · {prompt_ver_name}" if prompt_ver_num is not None else None
+    )
+
+    await _emit("saving_report", 80, "正在保存周期报告与更新笔记收录标记...")
+    report = Report(
+        topic_id=topic_id,
+        title=f"{topic_name} · {now.strftime('%Y-%m-%d %H:%M UTC')}",
+        period_start=period_start,
+        period_end=period_end,
+        llm_provider_name=provider_name or ("extractive_fallback" if allow_extractive_fallback else None),
+        llm_model=model_name or ("deterministic" if allow_extractive_fallback else None),
+        prompt_version_id=prompt_ver_id,
+        prompt_version_label=prompt_ver_label,
+        summary_markdown=summary_markdown,
+        structured_json=summary_output.model_dump(),
+        note_count=len(candidates),
+        dispatch_status="pending",
+        dispatch_log_json=[],
+        created_at=now,
+    )
+    session.add(report)
+    await session.flush()
+
+    candidate_ids: list[int] = []
+    for rank, note in enumerate(candidates, start=1):
+        candidate_ids.append(note.id)
+        session.add(
+            ReportItem(
+                report_id=report.id,
+                note_id=note.id,
+                rank=rank,
+                reason=highlight_reason_by_nid.get(note.platform_note_id),
+            )
+        )
+        note.last_reported_at = now
+
+    if topic_id is not None and candidate_ids:
+        tn_stmt = select(TopicNote).where(
+            TopicNote.topic_id == topic_id,
+            TopicNote.note_id.in_(candidate_ids),
+        )
+        for tn in (await session.execute(tn_stmt)).scalars().all():
+            tn.last_reported_at = now
+
+    await session.flush()
+
+    if dispatch_all_enabled:
+        await _emit("dispatching", 92, "正在执行报告渠道推送...")
+        await dispatch_report(session, report, channel_ids=None, dry_run=dry_run)
+    elif channel_ids is not None and len(channel_ids) > 0:
+        await _emit("dispatching", 92, "正在执行报告渠道推送...")
+        await dispatch_report(session, report, channel_ids=channel_ids, dry_run=dry_run)
+
+    await session.commit()
+    await session.refresh(report)
+    await _emit("completed", 100, "周期报告生成完成")
+    return report
+
+
+async def report_to_schema(
+    session: AsyncSession,
+    report: Report,
+    *,
+    include_items: bool = False,
+) -> ReportOut:
+    topic_name: str | None = None
+    if report.topic_id is not None:
+        topic = await session.get(Topic, report.topic_id)
+        if topic is not None:
+            topic_name = topic.name
+
+    items_out: list[ReportItemOut] | None = None
+    if include_items:
+        rows = (
+            await session.execute(
+                select(ReportItem, Note)
+                .join(Note, Note.id == ReportItem.note_id)
+                .where(ReportItem.report_id == report.id)
+                .order_by(ReportItem.rank.asc())
+            )
+        ).all()
+        items_out = [
+            ReportItemOut(
+                note_id=note.id,
+                title=note.title or note.platform_note_id,
+                note_url=note.note_url,
+                heat_score=note.latest_heat_score,
+                rank=ri.rank,
+                reason=ri.reason,
+            )
+            for ri, note in rows
+        ]
+
+    return ReportOut(
+        id=report.id,
+        topic_id=report.topic_id,
+        topic_name=topic_name,
+        title=report.title,
+        period_start=ensure_utc(report.period_start) or datetime.now(UTC),
+        period_end=ensure_utc(report.period_end) or datetime.now(UTC),
+        llm_provider_name=report.llm_provider_name,
+        llm_model=report.llm_model,
+        prompt_version_id=report.prompt_version_id,
+        prompt_version_label=report.prompt_version_label,
+        summary_markdown=report.summary_markdown,
+        structured_json=dict(report.structured_json or {}),
+        note_count=report.note_count,
+        dispatch_status=report.dispatch_status,
+        dispatch_log=list(report.dispatch_log_json or []),
+        items=items_out,
+        created_at=ensure_utc(report.created_at) or datetime.now(UTC),
+    )

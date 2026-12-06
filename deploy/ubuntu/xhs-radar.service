@@ -1,0 +1,41 @@
+[Unit]
+Description=XHS Radar — Xiaohongshu Trend Intelligence & Periodic Reporting Service
+Documentation=https://github.com/
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=xhsradar
+Group=xhsradar
+WorkingDirectory=/opt/xhs-radar/backend
+EnvironmentFile=/etc/xhs-radar/xhs-radar.env
+Environment="PATH=/opt/xhs-radar/.local/bin:/usr/local/bin:/usr/bin:/bin"
+
+# CRITICAL: Single-worker invariant (--workers 1) required so APScheduler does not duplicate cron jobs
+ExecStart=/opt/xhs-radar/backend/.venv/bin/uvicorn app.main:app --host 127.0.0.1 --port 8000 --workers 1 --proxy-headers --forwarded-allow-ips=127.0.0.1
+
+Restart=on-failure
+RestartSec=5s
+TimeoutStartSec=30s
+TimeoutStopSec=30s
+KillSignal=SIGTERM
+
+# Security hardening
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/opt/xhs-radar/data
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictRealtime=true
+LockPersonality=true
+
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=xhs-radar
+
+[Install]
+WantedBy=multi-user.target

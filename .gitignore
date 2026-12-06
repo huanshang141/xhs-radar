@@ -1,0 +1,45 @@
+# === Secrets & Environment (CRITICAL: NEVER COMMIT) ===
+docs/secret.md
+docs/*secret*
+*secret*.md
+.env
+.env.*
+!.env.example
+
+# === Local Runtime Data & SQLite Databases ===
+data/
+*.db
+*.db-*
+*.sqlite
+*.sqlite3
+
+# === Python & Virtual Environments ===
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.venv/
+backend/.venv/
+venv/
+dist/
+build/
+
+# === Node / Frontend ===
+frontend/node_modules/
+frontend/dist/
+node_modules/
+.vite/
+*.tsbuildinfo
+
+# === Logs, OS & Editor Artifacts ===
+*.log
+logs/
+.DS_Store
+Thumbs.db
+*.swp
+*.swo
+.idea/
+.vscode/

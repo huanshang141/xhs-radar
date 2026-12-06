@@ -1,0 +1,30 @@
+services:
+  xhs-radar:
+    build:
+      context: ../..
+      dockerfile: deploy/docker/Dockerfile
+    container_name: xhs-radar
+    restart: unless-stopped
+    ports:
+      # Bind exclusively to loopback; expose via Nginx or Tailscale Serve
+      - "127.0.0.1:8000:8000"
+    env_file:
+      - path: ../../.env
+        required: false
+    environment:
+      APP_ENV: production
+      DATABASE_URL: sqlite+aiosqlite:////app/data/xhs_radar.db
+      ENABLE_SCHEDULER: "true"
+      SERVE_FRONTEND_DIST: "true"
+      FRONTEND_DIST_DIR: /app/frontend/dist
+    volumes:
+      - xhs_data:/app/data
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8000/healthz"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+
+volumes:
+  xhs_data:

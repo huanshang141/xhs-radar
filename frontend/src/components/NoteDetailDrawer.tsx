@@ -1,0 +1,305 @@
+import { useEffect, useState } from 'react'
+import {
+  Bookmark,
+  ExternalLink,
+  Flame,
+  Heart,
+  MessageCircle,
+  Share2,
+  TrendingUp,
+} from 'lucide-react'
+import {
+  CartesianGrid,
+  Line,
+  LineChart,
+  ResponsiveContainer,
+  Tooltip,
+  XAxis,
+  YAxis,
+} from 'recharts'
+import { api, getErrorMessage } from '../api/client'
+import { useI18n } from '../i18n/I18nContext'
+import type { NoteDetailResponse, NoteOut } from '../types/api'
+import { formatDateTime, formatFullDateTime, formatHeat, formatNumber, safeExternalUrl } from '../utils/format'
+import { Drawer } from './Drawer'
+import { StatusBadge } from './StatusBadge'
+
+interface NoteDetailDrawerProps {
+  noteId: number | null
+  initialNote?: NoteOut | null
+  onClose: () => void
+}
+
+export function NoteDetailDrawer({ noteId, initialNote, onClose }: NoteDetailDrawerProps) {
+  const { locale, t } = useI18n()
+  const [detail, setDetail] = useState<NoteDetailResponse | null>(null)
+  const [loading, setLoading] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+
+  useEffect(() => {
+    if (!noteId) {
+      setDetail(null)
+      setError(null)
+      return
+    }
+    let active = true
+    setLoading(true)
+    setError(null)
+    api
+      .getNoteDetail(noteId)
+      .then((res) => {
+        if (active) setDetail(res)
+      })
+      .catch((err) => {
+        if (active) setError(getErrorMessage(err))
+      })
+      .finally(() => {
+        if (active) setLoading(false)
+      })
+    return () => {
+      active = false
+    }
+  }, [noteId])
+
+  const note = detail?.note ?? initialNote ?? null
+  const snapshots = detail?.snapshots ?? []
+  const chartData = [...snapshots]
+    .sort((a, b) => new Date(a.captured_at).getTime() - new Date(b.captured_at).getTime())
+    .map((snap) => ({
+      time: formatDateTime(snap.captured_at, locale),
+      heat_score: snap.heat_score,
+      likes: snap.likes,
+      collects: snap.collects,
+      comments: snap.comments,
+    }))
+
+  return (
+    <Drawer
+      open={noteId !== null}
+      onClose={onClose}
+      title={note?.title || t('noteDrawer.defaultTitle')}
+      subtitle={
+        note
+          ? `${note.platform.toUpperCase()} · ID: ${note.platform_note_id}${
+              note.author_name ? ` · @${note.author_name}` : ''
+            }`
+          : t('noteDrawer.loadingMeta')
+      }
+      maxWidthClass="max-w-2xl"
+    >
+      {loading && !detail && (
+        <div className="space-y-4">
+          <div className="h-24 animate-pulse rounded-xl bg-slate-100" />
+          <div className="h-44 animate-pulse rounded-xl bg-slate-100" />
+          <div className="h-48 animate-pulse rounded-xl bg-slate-100" />
+        </div>
+      )}
+
+      {error && (
+        <div className="rounded-xl border border-rose-200 bg-rose-50 p-4 text-sm text-rose-700">
+          {t('noteDrawer.loadError')}: {error}
+        </div>
+      )}
+
+      {note && (
+        <div className="space-y-6">
+          {/* Top Metrics */}
+          <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-5 sm:gap-3">
+            <div className="col-span-2 rounded-xl border border-[#FFE4E6] bg-[#FFF1F2] p-3 sm:col-span-1">
+              <div className="flex items-center gap-1.5 text-xs font-medium text-[#BE123C]">
+                <Flame className="h-3.5 w-3.5" /> {t('noteDrawer.heat')}
+              </div>
+              <p className="mt-1 text-lg font-bold text-[#0F172A] tabular-nums">
+                {formatHeat(note.latest_heat_score, locale)}
+              </p>
+              <p className="text-[11px] font-medium text-slate-600 tabular-nums">
+                {note.heat_delta >= 0 ? '+' : ''}
+                {formatHeat(note.heat_delta, locale)} {t('noteDrawer.deltaSuffix')}
+              </p>
+            </div>
+            <div className="rounded-xl border border-slate-200 bg-slate-50 p-3">
+              <div className="flex items-center gap-1.5 text-xs font-medium text-slate-500">
+                <Heart className="h-3.5 w-3.5 text-rose-500" /> {t('noteDrawer.likes')}
+              </div>
+              <p className="mt-1 text-lg font-bold text-slate-900 tabular-nums">
+                {formatNumber(note.latest_likes, locale)}
+              </p>
+            </div>
+            <div className="rounded-xl border border-slate-200 bg-slate-50 p-3">
+              <div className="flex items-center gap-1.5 text-xs font-medium text-slate-500">
+                <Bookmark className="h-3.5 w-3.5 text-amber-500" /> {t('noteDrawer.collects')}
+              </div>
+              <p className="mt-1 text-lg font-bold text-slate-900 tabular-nums">
+                {formatNumber(note.latest_collects, locale)}
+              </p>
+            </div>
+            <div className="rounded-xl border border-slate-200 bg-slate-50 p-3">
+              <div className="flex items-center gap-1.5 text-xs font-medium text-slate-500">
+                <MessageCircle className="h-3.5 w-3.5 text-sky-500" /> {t('noteDrawer.comments')}
+              </div>
+              <p className="mt-1 text-lg font-bold text-slate-900 tabular-nums">
+                {formatNumber(note.latest_comments, locale)}
+              </p>
+            </div>
+            <div className="rounded-xl border border-slate-200 bg-slate-50 p-3">
+              <div className="flex items-center gap-1.5 text-xs font-medium text-slate-500">
+                <Share2 className="h-3.5 w-3.5 text-emerald-500" /> {t('noteDrawer.shares')}
+              </div>
+              <p className="mt-1 text-lg font-bold text-slate-900 tabular-nums">
+                {formatNumber(note.latest_shares, locale)}
+              </p>
+            </div>
+          </div>
+
+          {/* Link & Badges */}
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white p-4">
+            <div className="flex flex-wrap items-center gap-2">
+              <StatusBadge status={note.last_reported_at ? 'reported' : 'unreported'} />
+              <span className="rounded-full border border-slate-200 bg-slate-50 px-2.5 py-0.5 text-xs font-medium text-slate-700">
+                {note.note_type}
+              </span>
+              {note.matched_keywords.map((kw) => (
+                <span
+                  key={kw}
+                  className="rounded-full border border-indigo-200 bg-indigo-50 px-2.5 py-0.5 text-xs font-medium text-indigo-700"
+                >
+                  #{kw}
+                </span>
+              ))}
+            </div>
+            {safeExternalUrl(note.note_url) && (
+              <a
+                href={safeExternalUrl(note.note_url)!}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1.5 rounded-lg bg-[#FF2442] px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-[#E11D38]"
+              >
+                {t('noteDrawer.openOriginal')}
+                <ExternalLink className="h-3.5 w-3.5" />
+              </a>
+            )}
+          </div>
+
+          {/* Content */}
+          <div className="rounded-xl border border-slate-200 bg-white p-4">
+            <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-500">
+              {t('noteDrawer.contentHeading')}
+            </h3>
+            <p className="mt-2 whitespace-pre-wrap text-sm leading-relaxed text-slate-800">
+              {note.content || t('noteDrawer.noContent')}
+            </p>
+            {note.tags.length > 0 && (
+              <div className="mt-3 flex flex-wrap gap-1.5 border-t border-slate-100 pt-3">
+                {note.tags.map((tag) => (
+                  <span
+                    key={tag}
+                    className="rounded-md bg-slate-100 px-2 py-0.5 text-xs text-slate-600"
+                  >
+                    {tag.startsWith('#') ? tag : `#${tag}`}
+                  </span>
+                ))}
+              </div>
+            )}
+            <div className="mt-4 grid grid-cols-1 gap-2 border-t border-slate-100 pt-3 text-xs text-slate-500 sm:grid-cols-3">
+              <div>
+                {t('noteDrawer.published')}: {formatFullDateTime(note.published_at, locale)}
+              </div>
+              <div>
+                {t('noteDrawer.firstSeen')}: {formatDateTime(note.first_seen_at, locale)}
+              </div>
+              <div>
+                {t('noteDrawer.lastSeen')}: {formatDateTime(note.last_seen_at, locale)}
+              </div>
+            </div>
+          </div>
+
+          {/* Snapshot Trend Chart */}
+          <div className="rounded-xl border border-slate-200 bg-white p-4">
+            <div className="flex items-center justify-between">
+              <h3 className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-slate-500">
+                <TrendingUp className="h-4 w-4 text-[#FF2442]" />
+                {t('noteDrawer.snapshotsHeading', { count: snapshots.length })}
+              </h3>
+            </div>
+
+            {chartData.length > 0 ? (
+              <>
+                <div className="mt-4 h-52 w-full">
+                  <ResponsiveContainer width="100%" height="100%">
+                    <LineChart data={chartData} margin={{ top: 5, right: 12, left: -12, bottom: 5 }}>
+                      <CartesianGrid strokeDasharray="3 3" stroke="#E2E8F0" />
+                      <XAxis dataKey="time" tick={{ fontSize: 11, fill: '#64748B' }} />
+                      <YAxis tick={{ fontSize: 11, fill: '#64748B' }} />
+                      <Tooltip
+                        contentStyle={{
+                          borderRadius: '0.75rem',
+                          borderColor: '#E2E8F0',
+                          fontSize: '12px',
+                        }}
+                      />
+                      <Line
+                        type="monotone"
+                        dataKey="heat_score"
+                        name={t('noteDrawer.chartHeat')}
+                        stroke="#FF2442"
+                        strokeWidth={2}
+                        dot={{ r: 3 }}
+                      />
+                      <Line
+                        type="monotone"
+                        dataKey="likes"
+                        name={t('noteDrawer.chartLikes')}
+                        stroke="#0F172A"
+                        strokeWidth={1.5}
+                        dot={{ r: 2 }}
+                      />
+                    </LineChart>
+                  </ResponsiveContainer>
+                </div>
+
+                <div className="mt-4 overflow-x-auto">
+                  <table className="min-w-full divide-y divide-slate-200 text-xs">
+                    <thead>
+                      <tr className="text-left text-slate-500">
+                        <th className="whitespace-nowrap py-2 pr-3 font-medium">{t('noteDrawer.colCaptured')}</th>
+                        <th className="whitespace-nowrap px-3 py-2 font-medium">{t('noteDrawer.colKeyword')}</th>
+                        <th className="whitespace-nowrap px-3 py-2 text-right font-medium">{t('noteDrawer.colLikes')}</th>
+                        <th className="whitespace-nowrap px-3 py-2 text-right font-medium">{t('noteDrawer.colCollects')}</th>
+                        <th className="whitespace-nowrap px-3 py-2 text-right font-medium">{t('noteDrawer.colComments')}</th>
+                        <th className="whitespace-nowrap py-2 pl-3 text-right font-medium">{t('noteDrawer.colHeat')}</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {snapshots.map((snap) => (
+                        <tr key={snap.id} className="text-slate-700">
+                          <td className="whitespace-nowrap py-2 pr-3 tabular-nums">
+                            {formatDateTime(snap.captured_at, locale)}
+                          </td>
+                          <td className="px-3 py-2 text-slate-500">{snap.keyword || '—'}</td>
+                          <td className="px-3 py-2 text-right tabular-nums">
+                            {formatNumber(snap.likes, locale)}
+                          </td>
+                          <td className="px-3 py-2 text-right tabular-nums">
+                            {formatNumber(snap.collects, locale)}
+                          </td>
+                          <td className="px-3 py-2 text-right tabular-nums">
+                            {formatNumber(snap.comments, locale)}
+                          </td>
+                          <td className="py-2 pl-3 text-right font-semibold text-[#FF2442] tabular-nums">
+                            {formatHeat(snap.heat_score, locale)}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </>
+            ) : (
+              <p className="mt-3 text-xs text-slate-500">{t('noteDrawer.noSnapshots')}</p>
+            )}
+          </div>
+        </div>
+      )}
+    </Drawer>
+  )
+}
