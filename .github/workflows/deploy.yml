@@ -79,6 +79,10 @@ jobs:
           fi
           echo "ready=true" >> "$GITHUB_OUTPUT"
 
+      - name: Checkout repository
+        if: steps.check_secrets.outputs.ready == 'true'
+        uses: actions/checkout@v7.0.1
+
       - name: Download frontend dist artifact
         if: steps.check_secrets.outputs.ready == 'true'
         uses: actions/download-artifact@v8.0.2
@@ -121,9 +125,12 @@ jobs:
           EOF
           chmod 600 ~/.ssh/config
 
-      - name: Sync frontend build and update server
+      - name: Sync code & frontend build and update server
         if: steps.check_secrets.outputs.ready == 'true'
         run: |
-          ssh deploy-target "git -C /opt/xhs-radar-src fetch origin main && git -C /opt/xhs-radar-src reset --hard origin/main && mkdir -p /opt/xhs-radar-src/frontend/dist"
+          ssh deploy-target "mkdir -p /opt/xhs-radar-src/backend /opt/xhs-radar-src/deploy /opt/xhs-radar-src/scripts /opt/xhs-radar-src/frontend/dist"
+          rsync -az --delete --exclude='.venv/' --exclude='__pycache__/' backend/ deploy-target:/opt/xhs-radar-src/backend/
+          rsync -az --delete deploy/ deploy-target:/opt/xhs-radar-src/deploy/
+          rsync -az --delete --exclude='__pycache__/' scripts/ deploy-target:/opt/xhs-radar-src/scripts/
           rsync -az --delete frontend/dist/ deploy-target:/opt/xhs-radar-src/frontend/dist/
           ssh deploy-target "bash /opt/xhs-radar-src/deploy/ubuntu/update.sh --skip-git-pull --skip-frontend-build"
