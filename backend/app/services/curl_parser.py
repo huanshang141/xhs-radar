@@ -92,6 +92,8 @@ def sanitize_headers(headers: dict[str, Any] | None) -> dict[str, str]:
         val = str(raw_v).strip()
         if not key_lower or not val:
             continue
+        if key_lower.startswith("^") or not re.fullmatch(r"[a-z0-9_-]+", key_lower):
+            continue
         if key_lower in TRANSIENT_SIGNATURE_HEADERS:
             continue
         if key_lower in PRESERVED_HEADERS or not key_lower.startswith("x-"):
@@ -175,8 +177,21 @@ def _unwrap_ansi_c_quotes(command: str) -> str:
     return re.sub(r"\$'((?:\\.|[^'\\])*)'", _replace, command)
 
 
+def _normalize_cmd_curl(command: str) -> str:
+    """Normalize Windows CMD `Copy as cURL (cmd)` caret-escaped syntax into POSIX-like form."""
+    if not re.search(r'\^"|(?:\^\r?\n)', command):
+        return command
+    normalized = re.sub(r"\^\r?\n\s*", " ", command)
+    # Convert escaped inner quotes `^\^"` before outer `^"` quotes.
+    normalized = normalized.replace('^\\^"', '\\"')
+    normalized = normalized.replace('^"', '"')
+    # Unescape remaining CMD caret escapes (^%, ^{, ^}, ^(, ^), ^&, etc.).
+    return re.sub(r"\^(\S)", r"\1", normalized)
+
+
 def _extract_from_curl(command: str) -> tuple[str, dict[str, str]]:
-    normalized = _unwrap_ansi_c_quotes(command)
+    normalized = _normalize_cmd_curl(command)
+    normalized = _unwrap_ansi_c_quotes(normalized)
     normalized = normalized.replace("\\\r\n", " ").replace("\\\n", " ")
     try:
         tokens = shlex.split(normalized)

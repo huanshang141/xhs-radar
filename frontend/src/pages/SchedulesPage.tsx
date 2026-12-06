@@ -48,7 +48,7 @@ export function SchedulesPage() {
   const [editing, setEditing] = useState<ScheduleJobOut | null>(null)
   const [name, setName] = useState('')
   const [jobType, setJobType] = useState<ScheduleJobType>('crawl')
-  const [topicId, setTopicId] = useState<string>('')
+  const [topicIds, setTopicIds] = useState<number[]>([])
   const [triggerType, setTriggerType] = useState<ScheduleTriggerType>('cron')
   const [intervalMinutes, setIntervalMinutes] = useState<number>(360)
   const [cronExpr, setCronExpr] = useState<string>('0 9 * * *')
@@ -86,7 +86,9 @@ export function SchedulesPage() {
     setEditing(null)
     setName('')
     setJobType('crawl')
-    setTopicId(topicFilter || (topics[0]?.id ? String(topics[0].id) : ''))
+    setTopicIds(
+      topicFilter ? [Number(topicFilter)] : topics[0]?.id ? [topics[0].id] : [],
+    )
     setTriggerType('cron')
     setIntervalMinutes(360)
     setCronExpr('0 9 * * *')
@@ -102,7 +104,13 @@ export function SchedulesPage() {
     setEditing(job)
     setName(job.name)
     setJobType((job.job_type as ScheduleJobType) || 'crawl')
-    setTopicId(job.topic_id ? String(job.topic_id) : '')
+    const initialIds =
+      job.topic_ids && job.topic_ids.length > 0
+        ? job.topic_ids
+        : job.topic_id
+          ? [job.topic_id]
+          : []
+    setTopicIds(initialIds)
     setTriggerType((job.trigger_type as ScheduleTriggerType) || 'interval')
     setIntervalMinutes(job.interval_minutes ?? 360)
     setCronExpr(job.cron_expr || '0 9 * * *')
@@ -114,12 +122,23 @@ export function SchedulesPage() {
     setModalOpen(true)
   }
 
+  const toggleTopicId = (tid: number) => {
+    setTopicIds((prev) =>
+      prev.includes(tid) ? prev.filter((item) => item !== tid) : [...prev, tid],
+    )
+  }
+
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault()
+    if (jobType === 'crawl' && topicIds.length === 0) {
+      pushToast({ title: t('schedules.validationTopicRequired'), variant: 'error' })
+      return
+    }
     const payload: ScheduleJobCreate = {
       name: name.trim(),
       job_type: jobType,
-      topic_id: topicId ? Number(topicId) : null,
+      topic_id: topicIds.length === 1 ? topicIds[0] : null,
+      topic_ids: topicIds,
       trigger_type: triggerType,
       interval_minutes: triggerType === 'interval' ? Number(intervalMinutes) || 360 : null,
       cron_expr: triggerType === 'cron' ? cronExpr.trim() : null,
@@ -195,7 +214,6 @@ export function SchedulesPage() {
       <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
         <div>
           <h1 className="text-xl font-bold tracking-tight text-[#0F172A] sm:text-2xl">{t('schedules.title')}</h1>
-          <p className="mt-1 text-sm text-slate-500">{t('schedules.subtitle')}</p>
         </div>
         <div className="flex flex-wrap items-center gap-2.5">
           <Link
@@ -316,12 +334,23 @@ export function SchedulesPage() {
                       <StatusBadge status={job.enabled} />
                       {job.last_status && <StatusBadge status={job.last_status} />}
                     </div>
-                    <p className="mt-1 text-xs text-slate-500">
-                      {t('schedules.fieldTopic')}:{' '}
-                      <strong className="font-medium text-slate-700">
-                        {job.topic_name || t('schedules.crossTopic')}
-                      </strong>
-                    </p>
+                    <div className="mt-2 flex flex-wrap items-center gap-1.5 text-xs text-slate-500">
+                      <span>{t('schedules.fieldTopic')}:</span>
+                      {job.topic_names && job.topic_names.length > 0 ? (
+                        job.topic_names.map((tname) => (
+                          <span
+                            key={tname}
+                            className="rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 text-[11px] font-medium text-slate-700"
+                          >
+                            {tname}
+                          </span>
+                        ))
+                      ) : (
+                        <strong className="font-medium text-slate-700">
+                          {job.topic_name || t('schedules.crossTopic')}
+                        </strong>
+                      )}
+                    </div>
                   </div>
                 </div>
 
@@ -404,7 +433,6 @@ export function SchedulesPage() {
             ? t('schedules.modalEdit', { name: editing.name })
             : t('schedules.modalCreate')
         }
-        subtitle={t('schedules.modalSubtitle')}
         maxWidthClass="max-w-2xl"
       >
         <form onSubmit={handleSave} className="space-y-4">
@@ -439,25 +467,64 @@ export function SchedulesPage() {
             </div>
           </div>
 
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-            <div>
+          <div>
+            <div className="flex items-center justify-between gap-2">
               <label className="block text-xs font-semibold text-slate-700">
                 {t('schedules.fieldTopic')}
+                <span className="ml-1.5 font-normal text-slate-400">
+                  ({t('schedules.selectedCount', { count: topicIds.length })})
+                </span>
               </label>
-              <Select
-                ariaLabel={t('schedules.fieldTopic')}
-                value={topicId}
-                onChange={setTopicId}
-                className="mt-1 w-full"
-                options={[
-                  ...(jobType === 'report'
-                    ? [{ value: '', label: t('schedules.crossTopic') }]
-                    : []),
-                  ...topics.map((tp) => ({ value: String(tp.id), label: tp.name })),
-                ]}
-              />
+              {topics.length > 0 && (
+                <div className="flex items-center gap-2 text-[11px]">
+                  <button
+                    type="button"
+                    onClick={() => setTopicIds(topics.map((tp) => tp.id))}
+                    className="font-medium text-slate-600 hover:text-[#FF2442]"
+                  >
+                    {t('schedules.selectAllTopics')}
+                  </button>
+                  <span className="text-slate-300">|</span>
+                  <button
+                    type="button"
+                    onClick={() => setTopicIds([])}
+                    className="font-medium text-slate-500 hover:text-slate-800"
+                  >
+                    {t('schedules.clearTopics')}
+                  </button>
+                </div>
+              )}
             </div>
+            <div
+              role="group"
+              aria-label={t('schedules.fieldTopic')}
+              className="mt-1.5 flex flex-wrap gap-2 rounded-xl border border-slate-200 bg-slate-50/50 p-2.5"
+            >
+              {topics.map((tp) => {
+                const selected = topicIds.includes(tp.id)
+                return (
+                  <button
+                    key={tp.id}
+                    type="button"
+                    aria-pressed={selected}
+                    onClick={() => toggleTopicId(tp.id)}
+                    className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-medium transition ${
+                      selected
+                        ? 'border-[#FF2442] bg-[#FFF1F2] font-semibold text-[#BE123C] shadow-sm'
+                        : 'border-slate-200 bg-white text-slate-700 hover:border-slate-300 hover:bg-slate-50'
+                    }`}
+                  >
+                    <span>{tp.name}</span>
+                  </button>
+                )
+              })}
+            </div>
+            {jobType === 'report' && topicIds.length === 0 && (
+              <p className="mt-1 text-[11px] text-slate-500">{t('schedules.reportAllTopicsHint')}</p>
+            )}
+          </div>
 
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             {jobType === 'crawl' ? (
               <div>
                 <label className="block text-xs font-semibold text-slate-700">

@@ -6,6 +6,7 @@ import {
   ExternalLink,
   Flame,
   Heart,
+  Image as ImageIcon,
   MessageCircle,
   Search,
   SearchCheck,
@@ -88,7 +89,6 @@ export function NotesPage() {
     <div className="space-y-6">
       <div>
         <h1 className="text-xl font-bold tracking-tight text-[#0F172A] sm:text-2xl">{t('notes.title')}</h1>
-        <p className="mt-1 text-sm text-slate-500">{t('notes.subtitle')}</p>
       </div>
 
       {/* Filters Toolbar */}
@@ -198,6 +198,7 @@ export function NotesPage() {
                     <th className="px-4 py-3 text-right">{t('notes.colEngagement')}</th>
                     <th className="px-4 py-3 text-right">{t('notes.colHeatDelta')}</th>
                     <th className="px-4 py-3">{t('notes.colStatus')}</th>
+                    <th className="px-4 py-3 text-right">{t('notes.colPublished')}</th>
                     <th className="px-4 py-3 text-right">{t('notes.colSeen')}</th>
                     <th className="px-5 py-3 text-right">{t('notes.colActions')}</th>
                   </tr>
@@ -226,6 +227,12 @@ export function NotesPage() {
                               #{kw}
                             </span>
                           ))}
+                          {note.local_images && note.local_images.length > 0 && (
+                            <span className="inline-flex items-center gap-1 rounded bg-rose-50 px-1.5 py-0.5 text-[11px] font-medium text-[#BE123C] tabular-nums">
+                              <ImageIcon className="h-3 w-3" />
+                              {note.local_images.length}
+                            </span>
+                          )}
                         </div>
                       </td>
 
@@ -273,6 +280,10 @@ export function NotesPage() {
 
                       <td className="whitespace-nowrap px-4 py-4">
                         <StatusBadge status={note.last_reported_at ? 'reported' : 'unreported'} />
+                      </td>
+
+                      <td className="whitespace-nowrap px-4 py-4 text-right text-xs text-slate-500 tabular-nums">
+                        {note.published_at ? formatDateTime(note.published_at, locale) : '—'}
                       </td>
 
                       <td className="whitespace-nowrap px-4 py-4 text-right text-xs text-slate-500 tabular-nums">
@@ -425,6 +436,10 @@ export function NotesPage() {
         noteId={selectedNote?.id ?? null}
         initialNote={selectedNote}
         onClose={() => setSelectedNote(null)}
+        onNoteUpdated={(updatedNote) => {
+          setSelectedNote(updatedNote)
+          setNotes((prev) => prev.map((n) => (n.id === updatedNote.id ? updatedNote : n)))
+        }}
       />
     </div>
   )

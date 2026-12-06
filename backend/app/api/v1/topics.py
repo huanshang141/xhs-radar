@@ -78,14 +78,11 @@ async def list_topics(session: AsyncSession = Depends(get_db)) -> list[TopicOut]
         )
     ).all()
     counts = {tid: int(cnt) for tid, cnt in counts_rows}
-    sched_rows = (
-        await session.execute(
-            select(ScheduleJob.topic_id, func.count(ScheduleJob.id))
-            .where(ScheduleJob.topic_id.is_not(None))
-            .group_by(ScheduleJob.topic_id)
-        )
-    ).all()
-    sched_counts = {tid: int(cnt) for tid, cnt in sched_rows if tid is not None}
+    all_scheds = list((await session.execute(select(ScheduleJob))).scalars().all())
+    sched_counts: dict[int, int] = {}
+    for job in all_scheds:
+        for tid in job.resolved_topic_ids():
+            sched_counts[tid] = sched_counts.get(tid, 0) + 1
     return [_topic_to_out(t, counts.get(t.id, 0), sched_counts.get(t.id, 0)) for t in topics]
 
 
@@ -190,14 +187,8 @@ async def update_topic(
         ).scalar()
         or 0
     )
-    sched_count = int(
-        (
-            await session.execute(
-                select(func.count(ScheduleJob.id)).where(ScheduleJob.topic_id == topic.id)
-            )
-        ).scalar()
-        or 0
-    )
+    all_scheds = list((await session.execute(select(ScheduleJob))).scalars().all())
+    sched_count = sum(1 for job in all_scheds if topic.id in job.resolved_topic_ids())
     return _topic_to_out(topic, count, sched_count)
 
 
@@ -212,6 +203,20 @@ async def delete_topic(
 
     scheduler_service.remove_topic(topic_id)
     release_topic_lock(topic_id)
+
+    all_scheds = list((await session.execute(select(ScheduleJob))).scalars().all())
+    for job in all_scheds:
+        tids = job.resolved_topic_ids()
+        if topic_id not in tids:
+            continue
+        remaining = [tid for tid in tids if tid != topic_id]
+        if not remaining:
+            scheduler_service.remove_schedule_job(job.id)
+            await session.delete(job)
+        else:
+            job.topic_ids_json = remaining
+            job.topic_id = remaining[0] if len(remaining) == 1 else None
+
     await session.delete(topic)
     await session.commit()
     return DeleteResponse(deleted=True, id=topic_id)

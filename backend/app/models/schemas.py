@@ -426,6 +426,14 @@ class ChannelTestResponse(APIModel):
 # ---------------------------------------------------------------------------
 
 
+class NoteImageOut(APIModel):
+    index: int
+    url: str
+    mime_type: str
+    size_bytes: int
+    source_url: str | None = None
+
+
 class NoteOut(APIModel):
     id: int
     platform: str
@@ -440,6 +448,8 @@ class NoteOut(APIModel):
     author_name: str | None
     note_url: str
     cover_url: str | None
+    image_urls: list[str] = Field(default_factory=list)
+    local_images: list[NoteImageOut] = Field(default_factory=list)
     tags: list[str] = Field(default_factory=list)
     published_at: datetime | None
     latest_likes: int
@@ -551,6 +561,7 @@ class ReportGenerateRequest(APIModel):
     topic_id: int | None = None
     days: int = Field(default=7, ge=1, le=365)
     include_already_reported: bool = False
+    include_images: bool = True
     channel_ids: list[int] | None = None
     dry_run: bool = False
     allow_extractive_fallback: bool = False
@@ -577,6 +588,7 @@ class ReportTaskOut(APIModel):
     message: str | None
     days: int
     include_already_reported: bool
+    include_images: bool = True
     dry_run: bool
     allow_extractive_fallback: bool
     report_id: int | None
@@ -754,6 +766,7 @@ class ScheduleJobCreate(APIModel):
     name: str = Field(min_length=1, max_length=120)
     job_type: Literal["crawl", "report"] = "crawl"
     topic_id: int | None = None
+    topic_ids: list[int] | None = None
     trigger_type: Literal["interval", "cron"] = "interval"
     interval_minutes: int | None = Field(default=360, ge=5, le=43200)
     cron_expr: str | None = None
@@ -773,6 +786,7 @@ class ScheduleJobUpdate(APIModel):
     name: str | None = Field(default=None, min_length=1, max_length=120)
     job_type: Literal["crawl", "report"] | None = None
     topic_id: int | None = None
+    topic_ids: list[int] | None = None
     trigger_type: Literal["interval", "cron"] | None = None
     interval_minutes: int | None = Field(default=None, ge=5, le=43200)
     cron_expr: str | None = None
@@ -794,6 +808,8 @@ class ScheduleJobOut(APIModel):
     job_type: str
     topic_id: int | None
     topic_name: str | None = None
+    topic_ids: list[int] = Field(default_factory=list)
+    topic_names: list[str] = Field(default_factory=list)
     trigger_type: str
     interval_minutes: int | None
     cron_expr: str | None
@@ -899,6 +915,7 @@ class ConfigExportSchedule(APIModel):
     name: str = Field(min_length=1, max_length=120)
     job_type: Literal["crawl", "report"] = "crawl"
     topic_name: str | None = None
+    topic_names: list[str] = Field(default_factory=list)
     trigger_type: Literal["interval", "cron"] = "cron"
     interval_minutes: int | None = Field(default=None, ge=5, le=43200)
     cron_expr: str | None = None

@@ -154,6 +154,33 @@ async def init_db(engine: AsyncEngine | None = None) -> None:
                     )
                 )
 
+            note_cols = await conn.execute(text("PRAGMA table_info(notes)"))
+            note_col_names = {row[1] for row in note_cols.fetchall()}
+            if "image_urls_json" not in note_col_names:
+                await conn.execute(
+                    text("ALTER TABLE notes ADD COLUMN image_urls_json TEXT NOT NULL DEFAULT '[]'")
+                )
+            if "local_images_json" not in note_col_names:
+                await conn.execute(
+                    text("ALTER TABLE notes ADD COLUMN local_images_json TEXT NOT NULL DEFAULT '[]'")
+                )
+
+            rt_cols = await conn.execute(text("PRAGMA table_info(report_generation_tasks)"))
+            rt_col_names = {row[1] for row in rt_cols.fetchall()}
+            if "include_images" not in rt_col_names:
+                await conn.execute(
+                    text(
+                        "ALTER TABLE report_generation_tasks ADD COLUMN include_images BOOLEAN NOT NULL DEFAULT 1"
+                    )
+                )
+
+            sj_cols = await conn.execute(text("PRAGMA table_info(schedule_jobs)"))
+            sj_col_names = {row[1] for row in sj_cols.fetchall()}
+            if "topic_ids_json" not in sj_col_names:
+                await conn.execute(
+                    text("ALTER TABLE schedule_jobs ADD COLUMN topic_ids_json TEXT NOT NULL DEFAULT '[]'")
+                )
+
 
 async def get_db() -> AsyncIterator[AsyncSession]:
     async with AsyncSessionLocal() as session:

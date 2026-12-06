@@ -11,6 +11,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_DB_PATH = REPO_ROOT / "data" / "xhs_radar.db"
+DEFAULT_MEDIA_DIR = REPO_ROOT / "data" / "media"
 DEFAULT_FRONTEND_DIST = REPO_ROOT / "frontend" / "dist"
 
 
@@ -47,6 +48,14 @@ class Settings(BaseSettings):
     XHS_SIGN_FORMAT: str = "xys"
     HTTP_TIMEOUT_SECONDS: float = 30.0
     LLM_TIMEOUT_SECONDS: float = 120.0
+
+    # Local note media storage and multimodal report limits
+    MEDIA_DIR: str = str(DEFAULT_MEDIA_DIR)
+    DOWNLOAD_NOTE_IMAGES: bool = True
+    MAX_IMAGES_PER_NOTE_DOWNLOAD: int = 9
+    MAX_IMAGE_FILE_BYTES: int = 10 * 1024 * 1024
+    REPORT_MAX_IMAGES_PER_NOTE: int = 6
+    REPORT_MAX_TOTAL_IMAGES: int = 40
 
     # Optional Hy-Memory SDK configuration
     MEMORY_LLM_BASE_URL: str | None = None

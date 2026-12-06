@@ -153,16 +153,83 @@ def _parse_publish_time_text(text: Any, now: datetime | None = None) -> datetime
     return None
 
 
-def _extract_card_publish_time(card: dict[str, Any]) -> datetime | None:
+def _extract_card_publish_time_with_precision(card: dict[str, Any]) -> tuple[datetime | None, bool]:
     dt = _parse_epoch_dt(card.get("time"))
     if dt is not None:
-        return dt
+        return dt, True
     for tag in card.get("corner_tag_info") or []:
         if isinstance(tag, dict) and tag.get("type") == "publish_time":
             parsed = _parse_publish_time_text(tag.get("text"))
             if parsed is not None:
-                return parsed
-    return None
+                return parsed, False
+    return None, False
+
+
+def _extract_card_publish_time(card: dict[str, Any]) -> datetime | None:
+    dt, _ = _extract_card_publish_time_with_precision(card)
+    return dt
+
+
+def _normalize_cdn_url(url: Any) -> str | None:
+    s = str(url or "").strip()
+    if not s:
+        return None
+    if s.startswith("http://"):
+        parts = s.split("/", 3)
+        if len(parts) >= 3 and "xhscdn.com" in parts[2].lower():
+            return "https://" + s[len("http://") :]
+    return s
+
+
+def _extract_image_urls(card: dict[str, Any]) -> list[str]:
+    """Extract ordered, HTTPS-normalized image URLs from a Xiaohongshu note_card."""
+    urls: list[str] = []
+    for img in card.get("image_list") or []:
+        if not isinstance(img, dict):
+            continue
+        info_list = img.get("info_list") or []
+        by_scene: dict[str, str] = {}
+        first_info_url: str | None = None
+        for info in info_list:
+            if not isinstance(info, dict):
+                continue
+            raw_u = str(info.get("url") or "").strip()
+            if not raw_u:
+                continue
+            if first_info_url is None:
+                first_info_url = raw_u
+            scene = str(info.get("image_scene") or "").strip()
+            if scene and scene not in by_scene:
+                by_scene[scene] = raw_u
+
+        chosen = (
+            by_scene.get("WB_DFT")
+            or str(img.get("url_default") or "").strip()
+            or by_scene.get("WB_PRV")
+            or str(img.get("url_pre") or "").strip()
+            or str(img.get("url") or "").strip()
+            or first_info_url
+        )
+        norm = _normalize_cdn_url(chosen)
+        if norm and norm not in urls:
+            urls.append(norm)
+
+    if not urls:
+        cover = card.get("cover") or {}
+        if isinstance(cover, dict):
+            fallback = _normalize_cdn_url(
+                cover.get("url_default") or cover.get("url_pre") or cover.get("url")
+            )
+            if fallback:
+                urls.append(fallback)
+    return urls
+
+
+def _extract_share_count(interact: dict[str, Any]) -> int:
+    raw = interact.get("share_count")
+    if raw is None:
+        raw = interact.get("shared_count")
+    return _parse_count(raw)
 
 
 def _extract_tags(card: dict[str, Any]) -> list[str]:
@@ -439,11 +506,13 @@ class XiaohongshuConnector(PlatformConnector):
         desc = str(card.get("desc") or "").strip()
         raw_type = str(card.get("type") or "normal").lower()
         note_type: Literal["normal", "video"] = "video" if raw_type == "video" else "normal"
-        cover_url = (
+        image_urls = _extract_image_urls(card)
+        cover_url = _normalize_cdn_url(
             cover.get("url_default")
             or cover.get("url_pre")
             or cover.get("url")
-        )
+        ) or (image_urls[0] if image_urls else None)
+        published_at, published_is_exact = _extract_card_publish_time_with_precision(card)
 
         return NormalizedNote(
             platform=self.platform_name,
@@ -455,13 +524,15 @@ class XiaohongshuConnector(PlatformConnector):
             author_name=str(user.get("nickname") or user.get("nick_name") or "") or None,
             note_url=build_xhs_note_url(note_id, xsec_token),
             xsec_token=str(xsec_token) if xsec_token else None,
-            cover_url=str(cover_url) if cover_url else None,
+            cover_url=cover_url,
+            image_urls=image_urls,
             tags=_extract_tags(card),
-            published_at=_extract_card_publish_time(card),
+            published_at=published_at,
+            published_at_is_exact=published_is_exact,
             likes=_parse_count(interact.get("liked_count")),
             collects=_parse_count(interact.get("collected_count")),
             comments=_parse_count(interact.get("comment_count")),
-            shares=_parse_count(interact.get("share_count")),
+            shares=_extract_share_count(interact),
             matched_keyword=keyword,
             raw_payload=item,
         )
@@ -542,10 +613,9 @@ class XiaohongshuConnector(PlatformConnector):
         interact = card.get("interact_info") or {}
         raw_type = str(card.get("type") or "normal").lower()
         note_type: Literal["normal", "video"] = "video" if raw_type == "video" else "normal"
-        image_list = card.get("image_list") or []
-        cover_url = None
-        if image_list and isinstance(image_list[0], dict):
-            cover_url = image_list[0].get("url_default") or image_list[0].get("url")
+        image_urls = _extract_image_urls(card)
+        cover_url = image_urls[0] if image_urls else None
+        published_at, published_is_exact = _extract_card_publish_time_with_precision(card)
 
         return NormalizedNote(
             platform=self.platform_name,
@@ -557,13 +627,15 @@ class XiaohongshuConnector(PlatformConnector):
             author_name=str(user.get("nickname") or "") or None,
             note_url=build_xhs_note_url(note_id, xsec_token),
             xsec_token=xsec_token,
-            cover_url=str(cover_url) if cover_url else None,
+            cover_url=cover_url,
+            image_urls=image_urls,
             tags=_extract_tags(card),
-            published_at=_extract_card_publish_time(card),
+            published_at=published_at,
+            published_at_is_exact=published_is_exact,
             likes=_parse_count(interact.get("liked_count")),
             collects=_parse_count(interact.get("collected_count")),
             comments=_parse_count(interact.get("comment_count")),
-            shares=_parse_count(interact.get("share_count")),
+            shares=_extract_share_count(interact),
             raw_payload=first,
         )
 
@@ -601,22 +673,32 @@ class XiaohongshuConnector(PlatformConnector):
         card = note_obj.get("note_card") if isinstance(note_obj.get("note_card"), dict) else note_obj
         user = card.get("user") or {}
         interact = card.get("interact_info") or {}
+        title = str(card.get("title") or card.get("display_title") or "").strip()
+        content = str(card.get("desc") or card.get("content") or "").strip()
+        image_urls = _extract_image_urls(card)
+        cover_url = image_urls[0] if image_urls else None
+        if not title and not content and not cover_url and not image_urls:
+            return None
+        published_at, published_is_exact = _extract_card_publish_time_with_precision(card)
         return NormalizedNote(
             platform=self.platform_name,
             platform_note_id=note_id,
-            title=str(card.get("title") or card.get("display_title") or "").strip(),
-            content=str(card.get("desc") or card.get("content") or "").strip(),
+            title=title,
+            content=content,
             note_type="video" if str(card.get("type") or "").lower() == "video" else "normal",
             author_id=str(user.get("user_id") or "") or None,
             author_name=str(user.get("nickname") or "") or None,
             note_url=build_xhs_note_url(note_id, xsec_token),
             xsec_token=xsec_token,
+            cover_url=cover_url,
+            image_urls=image_urls,
             tags=_extract_tags(card),
-            published_at=_extract_card_publish_time(card),
+            published_at=published_at,
+            published_at_is_exact=published_is_exact,
             likes=_parse_count(interact.get("liked_count")),
             collects=_parse_count(interact.get("collected_count")),
             comments=_parse_count(interact.get("comment_count")),
-            shares=_parse_count(interact.get("share_count")),
+            shares=_extract_share_count(interact),
             raw_payload=note_obj,
         )
 
@@ -634,8 +716,11 @@ class XiaohongshuConnector(PlatformConnector):
                     return res
             except ConnectorAuthError:
                 raise
-            except (ConnectorRateLimitError, ConnectorError):
-                # Secondary fallback to SEO endpoint when /v1/feed rejects
-                return await self._fetch_from_seo(note_id, credential, xsec_token)
+            except (ConnectorRateLimitError, ConnectorError) as feed_exc:
+                # Secondary fallback to SEO endpoint only if it yields actual note metadata
+                seo_res = await self._fetch_from_seo(note_id, credential, xsec_token)
+                if seo_res is not None:
+                    return seo_res
+                raise feed_exc
 
         return await self._fetch_from_seo(note_id, credential, xsec_token)

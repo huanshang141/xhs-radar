@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models.entities import Note, NoteSnapshot, TopicNote
 from app.models.schemas import (
     KeywordTrendItem,
+    NoteImageOut,
     NoteOut,
     TrendBucketPoint,
     TrendsResponse,
@@ -54,9 +55,34 @@ def compute_heat_score(
 
 
 def note_to_schema(note: Note, topic_ids: list[int] | None = None) -> NoteOut:
+    from app.connectors.xiaohongshu import _extract_image_urls
+
     resolved_topics = topic_ids if topic_ids is not None else (
         [note.primary_topic_id] if note.primary_topic_id is not None else []
     )
+    image_urls = list(note.image_urls_json or [])
+    if not image_urls and isinstance(note.raw_payload_json, dict):
+        raw_card = note.raw_payload_json.get("note_card")
+        if isinstance(raw_card, dict):
+            image_urls = _extract_image_urls(raw_card)
+
+    local_images: list[NoteImageOut] = []
+    for item in note.local_images_json or []:
+        if not isinstance(item, dict):
+            continue
+        idx = item.get("index")
+        if idx is None:
+            continue
+        local_images.append(
+            NoteImageOut(
+                index=int(idx),
+                url=f"/api/v1/notes/{note.id}/images/{int(idx)}",
+                mime_type=str(item.get("mime_type") or "image/webp"),
+                size_bytes=int(item.get("size_bytes") or 0),
+                source_url=item.get("source_url"),
+            )
+        )
+
     return NoteOut(
         id=note.id,
         platform=note.platform,
@@ -71,6 +97,8 @@ def note_to_schema(note: Note, topic_ids: list[int] | None = None) -> NoteOut:
         author_name=note.author_name,
         note_url=note.note_url,
         cover_url=note.cover_url,
+        image_urls=image_urls,
+        local_images=local_images,
         tags=list(note.tags_json or []),
         published_at=ensure_utc(note.published_at),
         latest_likes=note.latest_likes,

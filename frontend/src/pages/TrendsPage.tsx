@@ -68,7 +68,6 @@ export function TrendsPage() {
       <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
         <div>
           <h1 className="text-xl font-bold tracking-tight text-[#0F172A] sm:text-2xl">{t('trends.title')}</h1>
-          <p className="mt-1 text-sm text-slate-500">{t('trends.subtitle')}</p>
         </div>
 
         <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap sm:items-center sm:gap-2.5">
@@ -166,9 +165,6 @@ export function TrendsPage() {
         {/* Time-series Heat Chart */}
         <section className="rounded-xl border border-[#E2E8F0] bg-white p-4 shadow-sm sm:p-5 xl:col-span-7">
           <h2 className="text-sm font-semibold text-slate-900">{t('trends.velocityTitle')}</h2>
-          <p className="text-xs text-slate-500">
-            {bucket === 'day' ? t('trends.velocityDescDay') : t('trends.velocityDescHour')}
-          </p>
 
           {data && data.series.length > 0 ? (
             <div className="mt-4 h-60 w-full sm:h-72">
@@ -226,7 +222,6 @@ export function TrendsPage() {
           <div className="flex flex-wrap items-start justify-between gap-2">
             <div>
               <h2 className="text-sm font-semibold text-slate-900">{t('trends.keywordTitle')}</h2>
-              <p className="text-xs text-slate-500">{t('trends.keywordDesc')}</p>
             </div>
             <div className="inline-flex rounded-lg border border-slate-200/80 bg-slate-100/80 p-0.5">
               {(
@@ -349,7 +344,6 @@ export function TrendsPage() {
       <section className="rounded-xl border border-[#E2E8F0] bg-white shadow-sm">
         <div className="border-b border-slate-100 px-5 py-4">
           <h2 className="text-sm font-semibold text-slate-900">{t('trends.risingTitle')}</h2>
-          <p className="text-xs text-slate-500">{t('trends.risingDesc')}</p>
         </div>
 
         {data && data.rising_notes.length > 0 ? (

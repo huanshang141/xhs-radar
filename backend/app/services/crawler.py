@@ -25,12 +25,13 @@ from app.connectors.base import (
 from app.connectors.registry import ConnectorRegistry
 from app.models.entities import CrawlRun, Note, PlatformCredential, Topic
 from app.services.dedup import upsert_notes_for_topic
+from app.services.media_storage import download_note_images, existing_valid_local_images
 from app.services.risk_control import (
     activate_cooldown,
     get_cooldown_status,
     get_risk_control_settings,
 )
-from app.services.trends import ensure_utc
+from app.services.trends import compute_heat_score, ensure_utc
 
 logger = logging.getLogger(__name__)
 
@@ -183,6 +184,28 @@ async def _load_existing_complete_note_ids(
     return complete_ids
 
 
+async def _load_existing_note_media_map(
+    session: AsyncSession,
+    platform: str,
+    platform_note_ids: set[str],
+) -> dict[str, tuple[list[str], list[dict[str, Any]]]]:
+    if not platform_note_ids:
+        return {}
+    stmt = select(
+        Note.platform_note_id,
+        Note.image_urls_json,
+        Note.local_images_json,
+    ).where(
+        Note.platform == platform,
+        Note.platform_note_id.in_(list(platform_note_ids)),
+    )
+    rows = (await session.execute(stmt)).all()
+    return {
+        str(pid): (list(img_urls or []), list(local_imgs or []))
+        for pid, img_urls, local_imgs in rows
+    }
+
+
 async def crawl_topic_by_id(
     session: AsyncSession,
     topic_id: int,
@@ -282,6 +305,7 @@ async def crawl_topic_by_id(
             list[str],
             int,
             int,
+            int,
         ]:
             global _last_live_crawl_finished_at
 
@@ -370,16 +394,22 @@ async def crawl_topic_by_id(
                 skipped_detail = 0
                 detail_errors: list[str] = []
                 capped_detail = 0
+                detail_budget = 0
 
                 if kept_ids and not circuit_broken:
                     existing_complete_ids: set[str] = set()
-                    if risk_cfg["skip_existing_detail_fetch"]:
-                        async with _db_write_lock:
+                    existing_media_map: dict[str, tuple[list[str], list[dict[str, Any]]]] = {}
+                    async with _db_write_lock:
+                        if risk_cfg["skip_existing_detail_fetch"]:
                             existing_complete_ids = await _load_existing_complete_note_ids(
                                 session,
                                 topic_platform,
                                 kept_ids,
                                 require_published_at=(age_cutoff is not None),
+                            )
+                        if settings.DOWNLOAD_NOTE_IMAGES:
+                            existing_media_map = await _load_existing_note_media_map(
+                                session, topic_platform, kept_ids
                             )
 
                     detail_budget = (
@@ -390,7 +420,20 @@ async def crawl_topic_by_id(
                     detail_fetches_done = 0
                     post_detail_stale_ids: set[str] = set()
 
-                    for nid, rep_note in first_by_id.items():
+                    # Prioritize highest-heat notes so limited detail budget goes to top notes first
+                    prioritized_items = sorted(
+                        first_by_id.items(),
+                        key=lambda kv: compute_heat_score(
+                            likes=kv[1].likes,
+                            collects=kv[1].collects,
+                            comments=kv[1].comments,
+                            shares=kv[1].shares,
+                            published_at=kv[1].published_at,
+                        ),
+                        reverse=True,
+                    )
+
+                    for nid, rep_note in prioritized_items:
                         needs_detail = not (rep_note.content or "").strip() or (
                             age_cutoff is not None and rep_note.published_at is None
                         )
@@ -424,6 +467,13 @@ async def crawl_topic_by_id(
                                     rep_note.tags = detail.tags
                                 if detail.published_at:
                                     rep_note.published_at = detail.published_at
+                                    rep_note.published_at_is_exact = detail.published_at_is_exact
+                                if detail.image_urls:
+                                    rep_note.image_urls = detail.image_urls
+                                if detail.cover_url:
+                                    rep_note.cover_url = detail.cover_url
+                                if detail.raw_payload:
+                                    rep_note.raw_payload = detail.raw_payload
                                 rep_note.likes = max(rep_note.likes, detail.likes)
                                 rep_note.collects = max(rep_note.collects, detail.collects)
                                 rep_note.comments = max(rep_note.comments, detail.comments)
@@ -472,6 +522,25 @@ async def crawl_topic_by_id(
                             n for n in kept_occurrences if n.platform_note_id not in post_detail_stale_ids
                         ]
 
+                    if settings.DOWNLOAD_NOTE_IMAGES:
+                        for nid, rep_note in prioritized_items:
+                            if nid not in kept_ids:
+                                continue
+                            existing_urls, existing_local = existing_media_map.get(nid, ([], []))
+                            target_urls = rep_note.image_urls or existing_urls
+                            if not target_urls:
+                                valid_local = existing_valid_local_images(existing_local)
+                                if valid_local:
+                                    rep_note.local_images = valid_local
+                                continue
+                            rep_note.local_images = await download_note_images(
+                                topic_platform,
+                                nid,
+                                target_urls,
+                                existing_local_images=existing_local,
+                                pacing=pacing_active,
+                            )
+
                 return (
                     kept_ids,
                     kept_occurrences,
@@ -479,6 +548,7 @@ async def crawl_topic_by_id(
                     skipped_detail,
                     detail_errors,
                     capped_detail,
+                    detail_budget,
                     skipped_stale,
                 )
             finally:
@@ -494,6 +564,7 @@ async def crawl_topic_by_id(
                     skipped_detail,
                     detail_errors,
                     capped_detail,
+                    detail_budget,
                     skipped_stale,
                 ) = await _execute_crawl_io()
         else:
@@ -504,6 +575,7 @@ async def crawl_topic_by_id(
                 skipped_detail,
                 detail_errors,
                 capped_detail,
+                detail_budget,
                 skipped_stale,
             ) = await _execute_crawl_io()
 
@@ -546,6 +618,9 @@ async def crawl_topic_by_id(
                     topic_id,
                     capped_detail,
                 )
+                warnings.append(
+                    f"受风控单次详情上限（{detail_budget} 篇）限制，另有 {capped_detail} 篇笔记暂未拉取正文（可在笔记详情页手动补抓或调大风控预算）"
+                )
             if skipped_stale > 0:
                 logger.info(
                     "Topic %s filtered %s stale notes older than %s days",
@@ -571,3 +646,101 @@ async def crawl_topic_by_id(
 @contextlib.asynccontextmanager
 async def _noop_cm():  # pragma: no cover - kept for readability if needed
     yield
+
+
+async def refresh_single_note_by_id(
+    session: AsyncSession,
+    note_id: int,
+    *,
+    force_images: bool = False,
+    registry: ConnectorRegistry | None = None,
+) -> Note:
+    """Manually re-fetch a single note's detail body, exact publish time, metrics, and local images."""
+    from app.connectors import default_connector_registry
+    from app.connectors.xiaohongshu import _extract_image_urls
+    from app.services.dedup import _merge_ordered
+
+    note = await session.get(Note, note_id)
+    if note is None:
+        raise LookupError(f"Note {note_id} not found")
+
+    reg = registry or default_connector_registry
+    try:
+        connector = reg.get(note.platform, "live_api")
+    except KeyError:
+        try:
+            connector = reg.get(note.platform, "fixture")
+        except KeyError:
+            connector = reg.get(note.platform, "rss_stub")
+
+    cred_ctx = await build_credential_context(session, note.platform)
+    settings = get_settings()
+
+    detail = await connector.fetch_note_detail(
+        note.platform_note_id,
+        cred_ctx,
+        xsec_token=note.xsec_token,
+    )
+
+    fallback_urls = list(note.image_urls_json or [])
+    if not fallback_urls and isinstance(note.raw_payload_json, dict):
+        raw_card = note.raw_payload_json.get("note_card")
+        if isinstance(raw_card, dict):
+            fallback_urls = _extract_image_urls(raw_card)
+
+    target_image_urls = (detail.image_urls if detail and detail.image_urls else fallback_urls)
+    downloaded_local: list[dict[str, Any]] | None = None
+    if target_image_urls and (settings.DOWNLOAD_NOTE_IMAGES or force_images):
+        downloaded_local = await download_note_images(
+            note.platform,
+            note.platform_note_id,
+            target_image_urls,
+            existing_local_images=note.local_images_json,
+            force=force_images,
+            pacing=False,
+        )
+
+    async with _db_write_lock:
+        note_row = await session.get(Note, note_id)
+        if note_row is None:
+            raise LookupError(f"Note {note_id} not found")
+
+        now = datetime.now(UTC)
+        if detail is not None:
+            if detail.title:
+                note_row.title = detail.title
+            if detail.content:
+                note_row.content = detail.content
+            if detail.tags:
+                note_row.tags_json = _merge_ordered(note_row.tags_json, detail.tags)
+            if detail.published_at and (note_row.published_at is None or detail.published_at_is_exact):
+                note_row.published_at = detail.published_at
+            if detail.cover_url:
+                note_row.cover_url = detail.cover_url
+            if detail.raw_payload:
+                note_row.raw_payload_json = detail.raw_payload
+
+            prev_heat = float(note_row.latest_heat_score or 0.0)
+            note_row.latest_likes = max(note_row.latest_likes, detail.likes)
+            note_row.latest_collects = max(note_row.latest_collects, detail.collects)
+            note_row.latest_comments = max(note_row.latest_comments, detail.comments)
+            note_row.latest_shares = max(note_row.latest_shares, detail.shares)
+            new_heat = compute_heat_score(
+                likes=note_row.latest_likes,
+                collects=note_row.latest_collects,
+                comments=note_row.latest_comments,
+                shares=note_row.latest_shares,
+                published_at=note_row.published_at,
+                reference_time=now,
+            )
+            note_row.latest_heat_score = new_heat
+            note_row.heat_delta = round(new_heat - prev_heat, 2)
+
+        if target_image_urls:
+            note_row.image_urls_json = list(dict.fromkeys(target_image_urls))
+        if downloaded_local is not None:
+            note_row.local_images_json = downloaded_local
+        note_row.last_seen_at = now
+        await session.commit()
+        await session.refresh(note_row)
+        return note_row

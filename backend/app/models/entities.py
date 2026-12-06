@@ -164,6 +164,10 @@ class Note(Base):
     note_url: Mapped[str] = mapped_column(String(1024), nullable=False)
     xsec_token: Mapped[str | None] = mapped_column(String(512), nullable=True)
     cover_url: Mapped[str | None] = mapped_column(String(1024), nullable=True)
+    image_urls_json: Mapped[list[str]] = mapped_column(JSON, nullable=False, default=list)
+    local_images_json: Mapped[list[dict[str, Any]]] = mapped_column(
+        JSON, nullable=False, default=list
+    )
     tags_json: Mapped[list[str]] = mapped_column(JSON, nullable=False, default=list)
     published_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
     latest_likes: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
@@ -336,6 +340,7 @@ class ScheduleJob(Base):
     topic_id: Mapped[int | None] = mapped_column(
         Integer, ForeignKey("topics.id", ondelete="CASCADE"), nullable=True
     )
+    topic_ids_json: Mapped[list[int]] = mapped_column(JSON, nullable=False, default=list)
     trigger_type: Mapped[str] = mapped_column(String(16), nullable=False, default="interval")
     interval_minutes: Mapped[int | None] = mapped_column(Integer, nullable=True, default=360)
     cron_expr: Mapped[str | None] = mapped_column(String(64), nullable=True)
@@ -355,6 +360,20 @@ class ScheduleJob(Base):
 
     topic: Mapped[Topic | None] = relationship(back_populates="schedule_jobs")
 
+    def resolved_topic_ids(self) -> list[int]:
+        raw = self.topic_ids_json or []
+        ids: list[int] = []
+        for item in raw:
+            try:
+                tid = int(item)
+            except (TypeError, ValueError):
+                continue
+            if tid > 0 and tid not in ids:
+                ids.append(tid)
+        if not ids and self.topic_id is not None:
+            ids.append(int(self.topic_id))
+        return ids
+
 
 class ReportGenerationTask(Base):
     __tablename__ = "report_generation_tasks"
@@ -373,6 +392,7 @@ class ReportGenerationTask(Base):
     message: Mapped[str | None] = mapped_column(Text, nullable=True)
     days: Mapped[int] = mapped_column(Integer, nullable=False, default=7)
     include_already_reported: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    include_images: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     dry_run: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     allow_extractive_fallback: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     custom_prompt_override: Mapped[str | None] = mapped_column(Text, nullable=True)

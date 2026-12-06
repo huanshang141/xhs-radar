@@ -4,7 +4,9 @@ import {
   ExternalLink,
   Flame,
   Heart,
+  Image as ImageIcon,
   MessageCircle,
+  RefreshCw,
   Share2,
   TrendingUp,
 } from 'lucide-react'
@@ -23,17 +25,26 @@ import type { NoteDetailResponse, NoteOut } from '../types/api'
 import { formatDateTime, formatFullDateTime, formatHeat, formatNumber, safeExternalUrl } from '../utils/format'
 import { Drawer } from './Drawer'
 import { StatusBadge } from './StatusBadge'
+import { useToast } from './ToastContext'
 
 interface NoteDetailDrawerProps {
   noteId: number | null
   initialNote?: NoteOut | null
   onClose: () => void
+  onNoteUpdated?: (note: NoteOut) => void
 }
 
-export function NoteDetailDrawer({ noteId, initialNote, onClose }: NoteDetailDrawerProps) {
+export function NoteDetailDrawer({
+  noteId,
+  initialNote,
+  onClose,
+  onNoteUpdated,
+}: NoteDetailDrawerProps) {
   const { locale, t } = useI18n()
+  const { pushToast } = useToast()
   const [detail, setDetail] = useState<NoteDetailResponse | null>(null)
   const [loading, setLoading] = useState(false)
+  const [refreshing, setRefreshing] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
   useEffect(() => {
@@ -63,6 +74,31 @@ export function NoteDetailDrawer({ noteId, initialNote, onClose }: NoteDetailDra
 
   const note = detail?.note ?? initialNote ?? null
   const snapshots = detail?.snapshots ?? []
+  const localImages = note?.local_images ?? []
+  const remoteImageUrls = note?.image_urls ?? []
+
+  const handleRefreshNote = async () => {
+    if (!note || refreshing) return
+    setRefreshing(true)
+    try {
+      const updated = await api.refreshNote(note.id, false)
+      setDetail(updated)
+      onNoteUpdated?.(updated.note)
+      pushToast({
+        title: t('noteDrawer.refreshSuccess'),
+        message: t('noteDrawer.refreshSuccessMsg', { count: updated.note.local_images?.length ?? 0 }),
+        variant: 'success',
+      })
+    } catch (err) {
+      pushToast({
+        title: t('noteDrawer.refreshError'),
+        message: getErrorMessage(err),
+        variant: 'error',
+      })
+    } finally {
+      setRefreshing(false)
+    }
+  }
   const chartData = [...snapshots]
     .sort((a, b) => new Date(a.captured_at).getTime() - new Date(b.captured_at).getTime())
     .map((snap) => ({
@@ -167,17 +203,28 @@ export function NoteDetailDrawer({ noteId, initialNote, onClose }: NoteDetailDra
                 </span>
               ))}
             </div>
-            {safeExternalUrl(note.note_url) && (
-              <a
-                href={safeExternalUrl(note.note_url)!}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex items-center gap-1.5 rounded-lg bg-[#FF2442] px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-[#E11D38]"
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={handleRefreshNote}
+                disabled={refreshing}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 transition hover:bg-slate-50 disabled:opacity-50"
               >
-                {t('noteDrawer.openOriginal')}
-                <ExternalLink className="h-3.5 w-3.5" />
-              </a>
-            )}
+                <RefreshCw className={`h-3.5 w-3.5 ${refreshing ? 'animate-spin' : ''}`} />
+                {refreshing ? t('noteDrawer.refreshing') : t('noteDrawer.refreshBtn')}
+              </button>
+              {safeExternalUrl(note.note_url) && (
+                <a
+                  href={safeExternalUrl(note.note_url)!}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-[#FF2442] px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-[#E11D38]"
+                >
+                  {t('noteDrawer.openOriginal')}
+                  <ExternalLink className="h-3.5 w-3.5" />
+                </a>
+              )}
+            </div>
           </div>
 
           {/* Content */}
@@ -212,6 +259,46 @@ export function NoteDetailDrawer({ noteId, initialNote, onClose }: NoteDetailDra
               </div>
             </div>
           </div>
+
+          {/* Local Images Gallery */}
+          {(localImages.length > 0 || remoteImageUrls.length > 0) && (
+            <div className="rounded-xl border border-slate-200 bg-white p-4">
+              <div className="flex items-center justify-between gap-2">
+                <h3 className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-slate-500">
+                  <ImageIcon className="h-3.5 w-3.5 text-[#FF2442]" />
+                  {t('noteDrawer.imagesHeading', { count: localImages.length })}
+                </h3>
+                {localImages.length === 0 && remoteImageUrls.length > 0 && (
+                  <span className="text-[11px] text-amber-600">
+                    {t('noteDrawer.imagesNotDownloaded', { count: remoteImageUrls.length })}
+                  </span>
+                )}
+              </div>
+              {localImages.length > 0 && (
+                <div className="mt-3 grid grid-cols-2 gap-2.5 sm:grid-cols-3">
+                  {localImages.map((img) => (
+                    <a
+                      key={img.index}
+                      href={img.url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="group relative overflow-hidden rounded-lg border border-slate-200 bg-slate-50"
+                    >
+                      <img
+                        src={img.url}
+                        alt={`${note.title || note.platform_note_id} #${img.index + 1}`}
+                        loading="lazy"
+                        className="h-40 w-full object-cover transition duration-200 group-hover:scale-105"
+                      />
+                      <span className="absolute bottom-1.5 right-1.5 rounded bg-slate-900/75 px-1.5 py-0.5 text-[10px] font-medium text-white tabular-nums">
+                        #{img.index + 1} · {Math.max(1, Math.round(img.size_bytes / 1024))} KB
+                      </span>
+                    </a>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
 
           {/* Snapshot Trend Chart */}
           <div className="rounded-xl border border-slate-200 bg-white p-4">

@@ -48,6 +48,7 @@ class OpenAICompatibleAdapter(LLMProviderAdapter):
         self.max_retries = max_retries
         self._owns_http_client = http_client is None and client is None
         self._http_client = http_client
+        self.last_usage: dict[str, int] | None = None
         self._client = client or AsyncOpenAI(
             base_url=self.base_url,
             api_key=self.api_key,
@@ -60,9 +61,42 @@ class OpenAICompatibleAdapter(LLMProviderAdapter):
         if self._owns_http_client:
             await self._client.close()
 
+    @staticmethod
+    def _serialize_openai_messages(
+        messages: list[dict[str, Any]],
+    ) -> tuple[list[dict[str, Any]], bool]:
+        serialized: list[dict[str, Any]] = []
+        has_images = False
+        for msg in messages:
+            role = str(msg.get("role", "user"))
+            content = msg.get("content", "")
+            if isinstance(content, list):
+                parts: list[dict[str, Any]] = []
+                for block in content:
+                    if not isinstance(block, dict):
+                        continue
+                    btype = block.get("type")
+                    if btype == "text":
+                        parts.append({"type": "text", "text": str(block.get("text", ""))})
+                    elif btype == "image_base64":
+                        mime = str(block.get("mime_type") or "image/webp")
+                        b64 = str(block.get("data") or "")
+                        if b64:
+                            has_images = True
+                            parts.append(
+                                {
+                                    "type": "image_url",
+                                    "image_url": {"url": f"data:{mime};base64,{b64}"},
+                                }
+                            )
+                serialized.append({"role": role, "content": parts or ""})
+            else:
+                serialized.append({"role": role, "content": str(content)})
+        return serialized, has_images
+
     async def _create_completion(
         self,
-        messages: list[dict[str, str]],
+        messages: list[dict[str, Any]],
         *,
         use_json_format: bool,
     ) -> str:
@@ -76,6 +110,16 @@ class OpenAICompatibleAdapter(LLMProviderAdapter):
             kwargs["response_format"] = {"type": "json_object"}
 
         response = await self._client.chat.completions.create(**kwargs)
+        usage = getattr(response, "usage", None)
+        if usage is not None:
+            prompt_tok = int(getattr(usage, "prompt_tokens", 0) or 0)
+            completion_tok = int(getattr(usage, "completion_tokens", 0) or 0)
+            total_tok = int(getattr(usage, "total_tokens", 0) or (prompt_tok + completion_tok))
+            self.last_usage = {
+                "prompt_tokens": prompt_tok,
+                "completion_tokens": completion_tok,
+                "total_tokens": total_tok,
+            }
         choices = getattr(response, "choices", None) or []
         if not choices:
             raise LLMError("LLM returned empty choices")
@@ -86,25 +130,45 @@ class OpenAICompatibleAdapter(LLMProviderAdapter):
 
     async def complete(
         self,
-        messages: list[dict[str, str]],
+        messages: list[dict[str, Any]],
         *,
         json_mode: bool = False,
     ) -> str:
+        self.last_usage = None
+        serialized_messages, has_images = self._serialize_openai_messages(messages)
         use_json_format = json_mode
         attempt = 0
 
         while True:
             try:
                 return await self._create_completion(
-                    messages, use_json_format=use_json_format
+                    serialized_messages, use_json_format=use_json_format
                 )
             except BadRequestError as exc:
                 msg = str(exc)
+                msg_lower = msg.lower()
+                if has_images and any(
+                    tok in msg_lower
+                    for tok in (
+                        "image_url",
+                        "vision",
+                        "multimodal",
+                        "unknown variant",
+                        "expected a string",
+                        "does not support image",
+                        "image input",
+                    )
+                ):
+                    raise LLMError(
+                        "当前激活模型不支持图片输入，请在生成报告时取消勾选「附带笔记原图」或切换支持视觉的多模态模型。"
+                        f"原始错误：{msg}",
+                        status_code=400,
+                    ) from exc
                 # Auto-retry once without response_format if custom OpenAI-compatible server rejects it
                 if use_json_format and (
-                    "response_format" in msg.lower()
-                    or "json_object" in msg.lower()
-                    or "unsupported" in msg.lower()
+                    "response_format" in msg_lower
+                    or "json_object" in msg_lower
+                    or "unsupported" in msg_lower
                 ):
                     use_json_format = False
                     continue

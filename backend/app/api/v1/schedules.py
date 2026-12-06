@@ -35,7 +35,35 @@ from app.services.trends import ensure_utc
 router = APIRouter(prefix="/schedules", tags=["schedules"])
 
 
-def _job_to_out(job: ScheduleJob, topic_name: str | None = None) -> ScheduleJobOut:
+async def _load_topic_name_map(session: AsyncSession) -> dict[int, str]:
+    rows = (await session.execute(select(Topic.id, Topic.name))).all()
+    return {int(tid): str(name) for tid, name in rows}
+
+
+async def _resolve_and_validate_topic_ids(
+    session: AsyncSession,
+    raw_ids: list[int | None],
+) -> tuple[list[int], dict[int, str]]:
+    cleaned: list[int] = []
+    for item in raw_ids:
+        if item is None:
+            continue
+        tid = int(item)
+        if tid > 0 and tid not in cleaned:
+            cleaned.append(tid)
+    if not cleaned:
+        return [], {}
+    rows = (
+        await session.execute(select(Topic.id, Topic.name).where(Topic.id.in_(cleaned)))
+    ).all()
+    name_map = {int(tid): str(name) for tid, name in rows}
+    missing = [tid for tid in cleaned if tid not in name_map]
+    if missing:
+        raise HTTPException(status_code=404, detail=f"Topic {missing[0]} not found")
+    return cleaned, name_map
+
+
+def _job_to_out(job: ScheduleJob, topic_name_map: dict[int, str]) -> ScheduleJobOut:
     tz = job.timezone or "Asia/Shanghai"
     if job.trigger_type == "cron" and job.cron_expr:
         try:
@@ -48,12 +76,19 @@ def _job_to_out(job: ScheduleJob, topic_name: str | None = None) -> ScheduleJobO
     else:
         desc = describe_interval(job.interval_minutes or 360)
 
+    tids = job.resolved_topic_ids()
+    tnames = [topic_name_map[tid] for tid in tids if tid in topic_name_map]
+    primary_id = tids[0] if len(tids) == 1 else job.topic_id
+    combined_name = "、".join(tnames) if tnames else None
+
     return ScheduleJobOut(
         id=job.id,
         name=job.name,
         job_type=job.job_type,
-        topic_id=job.topic_id,
-        topic_name=topic_name,
+        topic_id=primary_id,
+        topic_name=combined_name,
+        topic_ids=tids,
+        topic_names=tnames,
         trigger_type=job.trigger_type,
         interval_minutes=job.interval_minutes,
         cron_expr=job.cron_expr,
@@ -80,20 +115,17 @@ async def list_schedules(
     enabled: OptionalQueryBool = None,
     session: AsyncSession = Depends(get_db),
 ) -> list[ScheduleJobOut]:
-    stmt = (
-        select(ScheduleJob, Topic.name)
-        .outerjoin(Topic, Topic.id == ScheduleJob.topic_id)
-        .order_by(ScheduleJob.id.desc())
-    )
-    if topic_id is not None:
-        stmt = stmt.where(ScheduleJob.topic_id == topic_id)
+    stmt = select(ScheduleJob).order_by(ScheduleJob.id.desc())
     if job_type is not None:
         stmt = stmt.where(ScheduleJob.job_type == job_type)
     if enabled is not None:
         stmt = stmt.where(ScheduleJob.enabled.is_(enabled))
 
-    rows = (await session.execute(stmt)).all()
-    return [_job_to_out(job, tname) for job, tname in rows]
+    jobs = list((await session.execute(stmt)).scalars().all())
+    if topic_id is not None:
+        jobs = [j for j in jobs if topic_id in j.resolved_topic_ids()]
+    topic_name_map = await _load_topic_name_map(session)
+    return [_job_to_out(job, topic_name_map) for job in jobs]
 
 
 @router.post("/preview-cron", response_model=CronPreviewResponse)
@@ -127,17 +159,14 @@ async def create_schedule(
     payload: ScheduleJobCreate,
     session: AsyncSession = Depends(get_db),
 ) -> ScheduleJobOut:
-    topic_name: str | None = None
-    if payload.job_type == "crawl" and payload.topic_id is None:
+    raw_ids = payload.topic_ids if payload.topic_ids is not None else ([payload.topic_id] if payload.topic_id is not None else [])
+    resolved_ids, topic_name_map = await _resolve_and_validate_topic_ids(session, raw_ids)
+
+    if payload.job_type == "crawl" and not resolved_ids:
         raise HTTPException(
             status_code=422,
-            detail="定时采集任务必须关联一个监控主题 (topic_id)",
+            detail="定时采集任务必须至少关联一个监控主题",
         )
-    if payload.topic_id is not None:
-        topic = await session.get(Topic, payload.topic_id)
-        if topic is None:
-            raise HTTPException(status_code=404, detail=f"Topic {payload.topic_id} not found")
-        topic_name = topic.name
 
     if payload.trigger_type == "cron":
         if not payload.cron_expr:
@@ -156,7 +185,8 @@ async def create_schedule(
     job = ScheduleJob(
         name=payload.name.strip(),
         job_type=payload.job_type,
-        topic_id=payload.topic_id,
+        topic_id=resolved_ids[0] if len(resolved_ids) == 1 else None,
+        topic_ids_json=resolved_ids,
         trigger_type=payload.trigger_type,
         interval_minutes=payload.interval_minutes if payload.trigger_type == "interval" else None,
         cron_expr=payload.cron_expr.strip() if payload.trigger_type == "cron" and payload.cron_expr else None,
@@ -172,15 +202,15 @@ async def create_schedule(
     await session.flush()
     risk_cfg = await get_risk_control_settings(session)
     crawl_jitter = int(risk_cfg["schedule_jitter_seconds"]) if risk_cfg["enabled"] else 0
-    if job.topic_id is not None:
-        scheduler_service.remove_topic(job.topic_id)
+    for tid in resolved_ids:
+        scheduler_service.remove_topic(tid)
     job.next_run_at = (
         scheduler_service.sync_schedule_job(job, jitter_seconds=crawl_jitter)
         or compute_schedule_next_run(job)
     )
     await session.commit()
     await session.refresh(job)
-    return _job_to_out(job, topic_name)
+    return _job_to_out(job, topic_name_map)
 
 
 @router.patch("/{job_id}", response_model=ScheduleJobOut)
@@ -197,14 +227,19 @@ async def update_schedule(
         job.name = payload.name.strip()
     if payload.job_type is not None:
         job.job_type = payload.job_type
-    if "topic_id" in payload.model_fields_set:
-        if payload.topic_id is not None:
-            topic = await session.get(Topic, payload.topic_id)
-            if topic is None:
-                raise HTTPException(status_code=404, detail=f"Topic {payload.topic_id} not found")
-        job.topic_id = payload.topic_id
-    if job.job_type == "crawl" and job.topic_id is None:
-        raise HTTPException(status_code=422, detail="定时采集任务必须关联一个监控主题 (topic_id)")
+    if "topic_ids" in payload.model_fields_set:
+        resolved_ids, _ = await _resolve_and_validate_topic_ids(
+            session, list(payload.topic_ids or [])
+        )
+        job.topic_ids_json = resolved_ids
+        job.topic_id = resolved_ids[0] if len(resolved_ids) == 1 else None
+    elif "topic_id" in payload.model_fields_set:
+        raw_ids = [payload.topic_id] if payload.topic_id is not None else []
+        resolved_ids, _ = await _resolve_and_validate_topic_ids(session, raw_ids)
+        job.topic_ids_json = resolved_ids
+        job.topic_id = resolved_ids[0] if len(resolved_ids) == 1 else None
+    if job.job_type == "crawl" and not job.resolved_topic_ids():
+        raise HTTPException(status_code=422, detail="定时采集任务必须至少关联一个监控主题")
 
     if payload.trigger_type is not None:
         job.trigger_type = payload.trigger_type
@@ -236,18 +271,14 @@ async def update_schedule(
     job.updated_at = datetime.now(UTC)
     risk_cfg = await get_risk_control_settings(session)
     crawl_jitter = int(risk_cfg["schedule_jitter_seconds"]) if risk_cfg["enabled"] else 0
-    if job.topic_id is not None:
-        scheduler_service.remove_topic(job.topic_id)
+    for tid in job.resolved_topic_ids():
+        scheduler_service.remove_topic(tid)
     job.next_run_at = scheduler_service.sync_schedule_job(job, jitter_seconds=crawl_jitter)
     await session.commit()
     await session.refresh(job)
 
-    topic_name: str | None = None
-    if job.topic_id is not None:
-        topic = await session.get(Topic, job.topic_id)
-        if topic is not None:
-            topic_name = topic.name
-    return _job_to_out(job, topic_name)
+    topic_name_map = await _load_topic_name_map(session)
+    return _job_to_out(job, topic_name_map)
 
 
 @router.delete("/{job_id}", response_model=DeleteResponse)
@@ -280,9 +311,5 @@ async def run_schedule_now(
 
     job = await session.get(ScheduleJob, job_id)
     assert job is not None
-    topic_name: str | None = None
-    if job.topic_id is not None:
-        topic = await session.get(Topic, job.topic_id)
-        if topic is not None:
-            topic_name = topic.name
-    return ScheduleRunResponse(job=_job_to_out(job, topic_name), detail=detail)
+    topic_name_map = await _load_topic_name_map(session)
+    return ScheduleRunResponse(job=_job_to_out(job, topic_name_map), detail=detail)

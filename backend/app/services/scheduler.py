@@ -91,7 +91,9 @@ class SchedulerService:
                 .scalars()
                 .all()
             )
-            topics_with_jobs = {j.topic_id for j in sched_jobs if j.topic_id is not None}
+            topics_with_jobs = {
+                tid for j in sched_jobs for tid in j.resolved_topic_ids()
+            }
             for sjob in sched_jobs:
                 sjob.next_run_at = self.sync_schedule_job(sjob, jitter_seconds=crawl_jitter)
 
@@ -267,49 +269,158 @@ class SchedulerService:
         settings = get_settings()
         now = datetime.now(UTC)
         detail: dict[str, Any] = {"job_id": job.id, "job_type": job.job_type}
+        target_ids = job.resolved_topic_ids()
         try:
             if job.job_type == "crawl":
-                if job.topic_id is None:
-                    raise ValueError("Crawl schedule job requires topic_id")
-                run, new_notes, updated_notes = await crawl_topic_by_id(
-                    session,
-                    job.topic_id,
-                    trigger_type=trigger_type,
-                    max_notes_override=job.max_notes_per_run,
-                )
-                job.last_status = run.status
-                job.last_error = run.error_message
+                if not target_ids:
+                    raise ValueError("Crawl schedule job requires at least one topic")
+                topic_results: list[dict[str, Any]] = []
+                total_new = 0
+                total_updated = 0
+                statuses: list[str] = []
+                errors: list[str] = []
+                first_run_id: int | None = None
+
+                for tid in target_ids:
+                    try:
+                        run, new_notes, updated_notes = await crawl_topic_by_id(
+                            session,
+                            tid,
+                            trigger_type=trigger_type,
+                            max_notes_override=job.max_notes_per_run,
+                        )
+                        if first_run_id is None:
+                            first_run_id = run.id
+                        total_new += new_notes
+                        total_updated += updated_notes
+                        statuses.append(run.status)
+                        if run.error_message:
+                            errors.append(f"topic={tid}: {run.error_message}")
+                        topic_results.append(
+                            {
+                                "topic_id": tid,
+                                "run_id": run.id,
+                                "status": run.status,
+                                "new_notes": new_notes,
+                                "updated_notes": updated_notes,
+                                "error_message": run.error_message,
+                            }
+                        )
+                    except Exception as exc:
+                        if len(target_ids) == 1:
+                            raise
+                        statuses.append("failed")
+                        errors.append(f"topic={tid}: {exc}")
+                        topic_results.append(
+                            {
+                                "topic_id": tid,
+                                "status": "failed",
+                                "error": str(exc)[:300],
+                            }
+                        )
+
+                if len(target_ids) > 1 and all(s == "failed" for s in statuses):
+                    raise RuntimeError("; ".join(errors) or "All topic crawls failed")
+
+                if all(s == "success" for s in statuses):
+                    overall_status = "success"
+                elif any(s == "failed" for s in statuses):
+                    overall_status = "partial_failed"
+                elif any(s in ("partial", "rate_limited") for s in statuses):
+                    overall_status = statuses[0] if len(target_ids) == 1 else "partial"
+                else:
+                    overall_status = statuses[0]
+
+                job.last_status = overall_status
+                job.last_error = "; ".join(errors)[:500] if errors else None
                 detail.update(
                     {
-                        "run_id": run.id,
-                        "status": run.status,
-                        "new_notes": new_notes,
-                        "updated_notes": updated_notes,
+                        "run_id": first_run_id,
+                        "status": overall_status,
+                        "new_notes": total_new,
+                        "updated_notes": total_updated,
+                        "topic_results": topic_results,
                     }
                 )
             elif job.job_type == "report":
-                try:
-                    report = await generate_report(
-                        session,
-                        topic_id=job.topic_id,
-                        days=max(int(job.report_days or 7), 1),
-                        include_already_reported=bool(job.include_already_reported),
-                        dispatch_all_enabled=True,
-                        allow_extractive_fallback=settings.ALLOW_EXTRACTIVE_FALLBACK,
-                    )
-                    job.last_status = "success"
-                    job.last_error = None
-                    detail.update(
-                        {
-                            "report_id": report.id,
-                            "note_count": report.note_count,
-                            "dispatch_status": report.dispatch_status,
-                        }
-                    )
-                except NoCandidateNotesError as exc:
-                    job.last_status = "skipped"
-                    job.last_error = str(exc)
-                    detail.update({"status": "skipped", "reason": str(exc)})
+                if len(target_ids) <= 1:
+                    single_tid = target_ids[0] if target_ids else None
+                    try:
+                        report = await generate_report(
+                            session,
+                            topic_id=single_tid,
+                            days=max(int(job.report_days or 7), 1),
+                            include_already_reported=bool(job.include_already_reported),
+                            dispatch_all_enabled=True,
+                            allow_extractive_fallback=settings.ALLOW_EXTRACTIVE_FALLBACK,
+                        )
+                        job.last_status = "success"
+                        job.last_error = None
+                        detail.update(
+                            {
+                                "report_id": report.id,
+                                "note_count": report.note_count,
+                                "dispatch_status": report.dispatch_status,
+                            }
+                        )
+                    except NoCandidateNotesError as exc:
+                        job.last_status = "skipped"
+                        job.last_error = str(exc)
+                        detail.update({"status": "skipped", "reason": str(exc)})
+                else:
+                    report_ids: list[int] = []
+                    total_notes = 0
+                    topic_results = []
+                    errors = []
+                    skipped_reasons: list[str] = []
+                    for tid in target_ids:
+                        try:
+                            rep = await generate_report(
+                                session,
+                                topic_id=tid,
+                                days=max(int(job.report_days or 7), 1),
+                                include_already_reported=bool(job.include_already_reported),
+                                dispatch_all_enabled=True,
+                                allow_extractive_fallback=settings.ALLOW_EXTRACTIVE_FALLBACK,
+                            )
+                            report_ids.append(rep.id)
+                            total_notes += rep.note_count
+                            topic_results.append(
+                                {
+                                    "topic_id": tid,
+                                    "report_id": rep.id,
+                                    "note_count": rep.note_count,
+                                    "dispatch_status": rep.dispatch_status,
+                                }
+                            )
+                        except NoCandidateNotesError as exc:
+                            skipped_reasons.append(str(exc))
+                            topic_results.append(
+                                {"topic_id": tid, "status": "skipped", "reason": str(exc)}
+                            )
+                        except Exception as exc:
+                            errors.append(f"topic={tid}: {exc}")
+                            topic_results.append(
+                                {"topic_id": tid, "status": "failed", "error": str(exc)[:300]}
+                            )
+
+                    if not report_ids and errors:
+                        raise RuntimeError("; ".join(errors))
+                    if not report_ids:
+                        job.last_status = "skipped"
+                        job.last_error = "; ".join(skipped_reasons)[:500]
+                        detail.update({"status": "skipped", "topic_results": topic_results})
+                    else:
+                        job.last_status = "partial_failed" if errors else "success"
+                        job.last_error = "; ".join(errors)[:500] if errors else None
+                        detail.update(
+                            {
+                                "report_id": report_ids[0],
+                                "report_ids": report_ids,
+                                "note_count": total_notes,
+                                "topic_results": topic_results,
+                            }
+                        )
             else:
                 raise ValueError(f"Unsupported job_type: {job.job_type}")
         except Exception as exc:

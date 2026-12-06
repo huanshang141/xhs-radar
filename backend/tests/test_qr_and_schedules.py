@@ -450,3 +450,115 @@ async def test_xhs_qr_browser_mode_confirmation_and_http_406_error(
         assert err_sess.status == "error"
         assert "406" in err_sess.message
         assert err_cred is None
+
+
+@pytest.mark.asyncio
+async def test_multi_topic_schedule_jobs_and_topic_deletion(
+    api_client: AsyncClient,
+    db_session: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """One schedule job can bind to multiple topics for both crawl and report execution."""
+    t1 = await api_client.post(
+        "/api/v1/topics",
+        json={
+            "name": "多主题调度A",
+            "platform": "xiaohongshu",
+            "keywords": ["手冲咖啡"],
+            "connector_mode": "fixture",
+            "max_notes_per_run": 2,
+            "schedule_cron": None,
+            "schedule_interval_minutes": None,
+            "report_schedule_cron": None,
+            "enabled": True,
+        },
+    )
+    t2 = await api_client.post(
+        "/api/v1/topics",
+        json={
+            "name": "多主题调度B",
+            "platform": "xiaohongshu",
+            "keywords": ["露营"],
+            "connector_mode": "fixture",
+            "max_notes_per_run": 2,
+            "schedule_cron": None,
+            "schedule_interval_minutes": None,
+            "report_schedule_cron": None,
+            "enabled": True,
+        },
+    )
+    assert t1.status_code == 201 and t2.status_code == 201
+    t1_id = t1.json()["id"]
+    t2_id = t2.json()["id"]
+
+    crawl_res = await api_client.post(
+        "/api/v1/schedules",
+        json={
+            "name": "双主题联合采集",
+            "job_type": "crawl",
+            "topic_ids": [t1_id, t2_id],
+            "trigger_type": "cron",
+            "cron_expr": "0 */6 * * *",
+            "timezone": "Asia/Shanghai",
+            "enabled": True,
+        },
+    )
+    assert crawl_res.status_code == 201
+    crawl_data = crawl_res.json()
+    assert crawl_data["topic_ids"] == [t1_id, t2_id]
+    assert crawl_data["topic_names"] == ["多主题调度A", "多主题调度B"]
+    crawl_id = crawl_data["id"]
+
+    # Filtering by second topic returns this multi-topic job
+    filtered = await api_client.get(f"/api/v1/schedules?topic_id={t2_id}")
+    assert filtered.status_code == 200
+    assert any(j["id"] == crawl_id for j in filtered.json())
+
+    # Both topics count this schedule
+    topics_list = (await api_client.get("/api/v1/topics")).json()
+    t1_row = next(t for t in topics_list if t["id"] == t1_id)
+    t2_row = next(t for t in topics_list if t["id"] == t2_id)
+    assert t1_row["schedule_count"] == 1
+    assert t2_row["schedule_count"] == 1
+
+    # Run multi-topic crawl
+    run_crawl = await api_client.post(f"/api/v1/schedules/{crawl_id}/run")
+    assert run_crawl.status_code == 200
+    assert run_crawl.json()["job"]["last_status"] == "success"
+    assert len(run_crawl.json()["detail"]["topic_results"]) == 2
+    assert run_crawl.json()["detail"]["new_notes"] == 4
+
+    # Create and run multi-topic report schedule
+    monkeypatch.setenv("ALLOW_EXTRACTIVE_FALLBACK", "true")
+    reset_settings_cache()
+    rep_res = await api_client.post(
+        "/api/v1/schedules",
+        json={
+            "name": "双主题联合报告",
+            "job_type": "report",
+            "topic_ids": [t1_id, t2_id],
+            "trigger_type": "interval",
+            "interval_minutes": 720,
+            "report_days": 7,
+            "enabled": True,
+        },
+    )
+    assert rep_res.status_code == 201
+    rep_id = rep_res.json()["id"]
+
+    run_rep = await api_client.post(f"/api/v1/schedules/{rep_id}/run")
+    assert run_rep.status_code == 200
+    assert run_rep.json()["job"]["last_status"] == "success"
+    assert len(run_rep.json()["detail"]["report_ids"]) == 2
+
+    # Deleting t1 preserves the schedule for t2
+    assert (await api_client.delete(f"/api/v1/topics/{t1_id}")).status_code == 200
+    after_t1 = (await api_client.get(f"/api/v1/schedules?topic_id={t2_id}")).json()
+    matched_crawl = next(j for j in after_t1 if j["id"] == crawl_id)
+    assert matched_crawl["topic_ids"] == [t2_id]
+    assert matched_crawl["topic_id"] == t2_id
+
+    # Deleting t2 removes the now-empty schedule jobs
+    assert (await api_client.delete(f"/api/v1/topics/{t2_id}")).status_code == 200
+    remaining = (await db_session.execute(select(ScheduleJob).where(ScheduleJob.id.in_([crawl_id, rep_id])))).scalars().all()
+    assert remaining == []

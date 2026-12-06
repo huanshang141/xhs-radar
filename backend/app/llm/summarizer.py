@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import json
 import re
 from collections.abc import Sequence
@@ -9,8 +10,10 @@ from datetime import UTC
 from typing import Any
 from zoneinfo import ZoneInfo
 
+from app.config import get_settings
 from app.llm.base import LLMError, LLMProviderAdapter, TopicSummaryOutput
 from app.models.entities import Note
+from app.services.media_storage import resolve_local_image_path
 from app.services.prompts import (
     DEFAULT_SYSTEM_PROMPT_ZH,
     DEFAULT_USER_PROMPT_TEMPLATE_ZH,
@@ -65,6 +68,94 @@ def _fmt_local_dt(dt: Any) -> str:
 class TopicSummarizer:
     """Formats notes for LLM summarization, validates structured output, and renders Markdown."""
 
+    def __init__(self) -> None:
+        self.last_analysis_meta: dict[str, Any] = {}
+
+    def _collect_multimodal_image_blocks(
+        self,
+        notes: Sequence[Note],
+        *,
+        max_images_per_note: int | None = None,
+        max_total_images: int | None = None,
+    ) -> tuple[list[dict[str, Any]], dict[str, int]]:
+        settings = get_settings()
+        per_note_cap = (
+            max_images_per_note
+            if max_images_per_note is not None
+            else int(settings.REPORT_MAX_IMAGES_PER_NOTE)
+        )
+        total_cap = (
+            max_total_images
+            if max_total_images is not None
+            else int(settings.REPORT_MAX_TOTAL_IMAGES)
+        )
+        max_bytes = int(settings.MAX_IMAGE_FILE_BYTES)
+
+        blocks: list[dict[str, Any]] = []
+        images_sent = 0
+        total_bytes = 0
+        notes_with_images = 0
+
+        for idx, note in enumerate(notes[:30], start=1):
+            if images_sent >= total_cap:
+                break
+            local_entries = [
+                item
+                for item in (note.local_images_json or [])
+                if isinstance(item, dict) and item.get("rel_path")
+            ]
+            if not local_entries:
+                continue
+
+            valid_files: list[tuple[Any, str]] = []
+            for entry in local_entries[: max(per_note_cap, 1)]:
+                path = resolve_local_image_path(str(entry["rel_path"]))
+                if path is None:
+                    continue
+                mime = str(entry.get("mime_type") or "image/webp")
+                valid_files.append((path, mime))
+
+            if not valid_files:
+                continue
+
+            note_added = 0
+            total_for_note = len(valid_files)
+            for pos, (path, mime) in enumerate(valid_files, start=1):
+                if images_sent >= total_cap:
+                    break
+                raw_bytes = path.read_bytes()
+                if not raw_bytes or len(raw_bytes) > max_bytes:
+                    continue
+                b64 = base64.b64encode(raw_bytes).decode("ascii")
+                blocks.append(
+                    {
+                        "type": "text",
+                        "text": (
+                            f"[配图归属] 第 {idx} 篇笔记 (note_id={note.platform_note_id})"
+                            f"《{note.title or note.platform_note_id}》原图 {pos}/{total_for_note}："
+                        ),
+                    }
+                )
+                blocks.append(
+                    {
+                        "type": "image_base64",
+                        "mime_type": mime,
+                        "data": b64,
+                    }
+                )
+                images_sent += 1
+                total_bytes += len(raw_bytes)
+                note_added += 1
+
+            if note_added > 0:
+                notes_with_images += 1
+
+        return blocks, {
+            "images_sent_count": images_sent,
+            "images_total_bytes": total_bytes,
+            "notes_with_images_count": notes_with_images,
+        }
+
     def format_notes_block(self, notes: Sequence[Note]) -> str:
         note_lines: list[str] = []
         for idx, note in enumerate(notes[:30], start=1):
@@ -98,7 +189,10 @@ class TopicSummarizer:
         custom_prompt_override: str | None = None,
         keywords: Sequence[str] | None = None,
         period_days: int = 7,
-    ) -> list[dict[str, str]]:
+        include_images: bool = False,
+        max_images_per_note: int | None = None,
+        max_total_images: int | None = None,
+    ) -> list[dict[str, Any]]:
         notes_block = self.format_notes_block(notes)
 
         sys_text = (system_prompt or "").strip() or DEFAULT_SYSTEM_PROMPT_ZH
@@ -130,9 +224,40 @@ class TopicSummarizer:
                 "notes_list": notes_block,
             },
         )
+        user_content: Any = user_text
+        img_stats = {
+            "images_sent_count": 0,
+            "images_total_bytes": 0,
+            "notes_with_images_count": 0,
+        }
+        if include_images:
+            img_blocks, img_stats = self._collect_multimodal_image_blocks(
+                notes,
+                max_images_per_note=max_images_per_note,
+                max_total_images=max_total_images,
+            )
+            if img_blocks:
+                user_content = [
+                    {
+                        "type": "text",
+                        "text": (
+                            user_text
+                            + "\n\n【附带笔记原始配图】以下按顺序附带上述候选笔记的本地原图文件，"
+                            "请仔细识别图片中的活动规则、返现门槛、截止日期、表格数据与截图路径并融入分析"
+                            "（注意忽略图片中的纯引流二维码与广告水印）。"
+                        ),
+                    },
+                    *img_blocks,
+                ]
+
+        self.last_analysis_meta = {
+            "include_images_requested": include_images,
+            **img_stats,
+        }
+
         return [
             {"role": "system", "content": sys_text},
-            {"role": "user", "content": user_text},
+            {"role": "user", "content": user_content},
         ]
 
     def extractive_fallback_summary(
@@ -412,10 +537,18 @@ class TopicSummarizer:
         keywords: Sequence[str] | None = None,
         period_days: int = 7,
         locale: str = "zh-CN",
+        include_images: bool = True,
     ) -> tuple[TopicSummaryOutput, str]:
         if adapter is None:
             if not allow_extractive_fallback:
                 raise LLMError("No active LLM provider configured")
+            self.last_analysis_meta = {
+                "include_images_requested": include_images,
+                "images_sent_count": 0,
+                "images_total_bytes": 0,
+                "notes_with_images_count": 0,
+                "llm_usage": None,
+            }
             summary = self.extractive_fallback_summary(topic_name, notes, locale=locale)
             return summary, self.render_markdown(topic_name, summary, notes, locale=locale)
 
@@ -428,14 +561,23 @@ class TopicSummarizer:
             custom_prompt_override=custom_prompt_override,
             keywords=keywords,
             period_days=period_days,
+            include_images=include_images,
         )
         try:
             raw_reply = await adapter.complete(messages, json_mode=True)
             parsed = extract_json_payload(raw_reply)
             summary = self._repair_output(parsed, notes)
+            self.last_analysis_meta["llm_usage"] = getattr(adapter, "last_usage", None)
             return summary, self.render_markdown(topic_name, summary, notes, locale=locale)
         except Exception as exc:
             if allow_extractive_fallback:
+                self.last_analysis_meta = {
+                    "include_images_requested": include_images,
+                    "images_sent_count": 0,
+                    "images_total_bytes": 0,
+                    "notes_with_images_count": 0,
+                    "llm_usage": None,
+                }
                 summary = self.extractive_fallback_summary(topic_name, notes, locale=locale)
                 return summary, self.render_markdown(topic_name, summary, notes, locale=locale)
             if isinstance(exc, LLMError):

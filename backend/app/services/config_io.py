@@ -90,11 +90,17 @@ async def export_config_bundle(
             (await session.execute(select(ScheduleJob).order_by(ScheduleJob.id.asc()))).scalars().all()
         )
         for job in all_jobs:
+            tnames = [
+                topic_name_by_id[tid]
+                for tid in job.resolved_topic_ids()
+                if tid in topic_name_by_id
+            ]
             schedules_out.append(
                 {
                     "name": job.name,
                     "job_type": job.job_type,
-                    "topic_name": topic_name_by_id.get(job.topic_id) if job.topic_id else None,
+                    "topic_name": tnames[0] if len(tnames) == 1 else None,
+                    "topic_names": tnames,
                     "trigger_type": job.trigger_type,
                     "interval_minutes": job.interval_minutes,
                     "cron_expr": job.cron_expr,
@@ -469,19 +475,24 @@ async def import_config_bundle(
         existing_jobs = list((await session.execute(select(ScheduleJob))).scalars().all())
         for item in bundle.schedules:
             jname = item.name.strip()
-            resolved_topic_id: int | None = None
-            if item.topic_name:
-                tname = item.topic_name.strip()
-                if tname not in simulated_topic_names:
-                    warnings.append(
-                        f"调度任务「{jname}」关联的主题「{tname}」不存在，已跳过。"
-                    )
-                    counts["schedules"].skipped += 1
-                    continue
-                if tname in topic_by_name:
-                    resolved_topic_id = topic_by_name[tname].id
+            raw_names = [n.strip() for n in (item.topic_names or []) if n and n.strip()]
+            if not raw_names and item.topic_name and item.topic_name.strip():
+                raw_names = [item.topic_name.strip()]
 
-            if item.job_type == "crawl" and not item.topic_name:
+            missing_names = [n for n in raw_names if n not in simulated_topic_names]
+            if missing_names:
+                warnings.append(
+                    f"调度任务「{jname}」关联的主题「{'、'.join(missing_names)}」不存在，已跳过。"
+                )
+                counts["schedules"].skipped += 1
+                continue
+
+            resolved_topic_ids = [
+                topic_by_name[n].id for n in raw_names if n in topic_by_name
+            ]
+            resolved_topic_id = resolved_topic_ids[0] if len(resolved_topic_ids) == 1 else None
+
+            if item.job_type == "crawl" and not raw_names:
                 warnings.append(f"采集任务「{jname}」未指定主题名称，已跳过。")
                 counts["schedules"].skipped += 1
                 continue
@@ -498,15 +509,18 @@ async def import_config_bundle(
                     counts["schedules"].skipped += 1
                     continue
 
-            # Idempotency lookup: match by (name, job_type, resolved_topic_id) in live run,
-            # or (name, job_type) in dry-run when topic is newly simulated
+            # Idempotency lookup: match by (name, job_type, resolved_topic_ids) in live run,
+            # or (name, job_type) in dry-run when topics are newly simulated
             existing_job = next(
                 (
                     j
                     for j in existing_jobs
                     if j.name == jname
                     and j.job_type == item.job_type
-                    and (j.topic_id == resolved_topic_id or (dry_run and resolved_topic_id is None))
+                    and (
+                        j.resolved_topic_ids() == resolved_topic_ids
+                        or (dry_run and not resolved_topic_ids)
+                    )
                 ),
                 None,
             )
@@ -515,6 +529,8 @@ async def import_config_bundle(
                     counts["schedules"].skipped += 1
                     continue
                 if not dry_run:
+                    existing_job.topic_id = resolved_topic_id
+                    existing_job.topic_ids_json = resolved_topic_ids
                     existing_job.trigger_type = item.trigger_type
                     existing_job.interval_minutes = (
                         item.interval_minutes if item.trigger_type == "interval" else None
@@ -538,6 +554,7 @@ async def import_config_bundle(
                         name=jname,
                         job_type=item.job_type,
                         topic_id=resolved_topic_id,
+                        topic_ids_json=resolved_topic_ids,
                         trigger_type=item.trigger_type,
                         interval_minutes=(
                             item.interval_minutes if item.trigger_type == "interval" else None
@@ -565,8 +582,8 @@ async def import_config_bundle(
         risk_cfg = await get_risk_control_settings(session)
         crawl_jitter = int(risk_cfg["schedule_jitter_seconds"]) if risk_cfg["enabled"] else 0
         for job in synced_jobs:
-            if job.topic_id is not None:
-                scheduler_service.remove_topic(job.topic_id)
+            for tid in job.resolved_topic_ids():
+                scheduler_service.remove_topic(tid)
             job.next_run_at = (
                 scheduler_service.sync_schedule_job(job, jitter_seconds=crawl_jitter)
                 or compute_schedule_next_run(job)

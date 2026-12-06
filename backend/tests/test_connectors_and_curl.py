@@ -373,3 +373,122 @@ async def test_xhs_rate_limit_error_and_partial_crawl_degradation(
             await XiaohongshuConnector(http_client=client).search_notes(
                 "coffee", 5, CredentialContext(cookie_str=SYNTHETIC_COOKIE)
             )
+
+
+def test_curl_parser_handles_windows_cmd_caret_escaping() -> None:
+    cmd_curl = (
+        'curl --url ^"https://edith.xiaohongshu.com/api/sns/web/worldcup/note/seo^" ^\n'
+        '     -H ^"accept: application/json, text/plain, */*^" ^\n'
+        '     -H ^"accept-language: zh-CN,zh;q=0.9^" ^\n'
+        '     -b ^"gid=synth_gid_123; a1=synth_a1_val; web_session=synth_ws_val; '
+        'unread=^{^%^22ub^%^22:^%^22note1^%^22^%^2C^%^22uc^%^22:5^}^" ^\n'
+        '     -H ^"origin: https://www.xiaohongshu.com^" ^\n'
+        '     -H ^"referer: https://www.xiaohongshu.com/^" ^\n'
+        '     -H ^"sec-ch-ua: ^\\^"Chromium^\\^";v=^\\^"158^\\^"^" ^\n'
+        '     -H ^"user-agent: Mozilla/5.0 ^(Windows NT 10.0; Win64; x64^) Edge/158.0^" ^\n'
+        '     -H ^"x-b3-traceid: deadbeef1234^" ^\n'
+        '     -H ^"x-s: XYS_transient_sig^" ^\n'
+        '     -H ^"x-s-common: transient_common^" ^\n'
+        '     -H ^"x-t: 1700000000000^" ^\n'
+        '     -H ^"xy-direction: 7^" ^\n'
+        '     --data-raw ^"^{^\\^"note_ids^\\^":^[^\\^"6b03197f^\\^"^]^}^"'
+    )
+    from app.services.curl_parser import parse_cookie_dict
+
+    parsed = parse_curl_or_cookie(raw_input=cmd_curl)
+    assert parsed.detected_auth_type == "curl"
+    cookies = parse_cookie_dict(parsed.cookie_str)
+    assert cookies["gid"] == "synth_gid_123"
+    assert cookies["a1"] == "synth_a1_val"
+    assert cookies["web_session"] == "synth_ws_val"
+    assert cookies["unread"] == "{%22ub%22:%22note1%22%2C%22uc%22:5}"
+    assert not any(k.startswith("^") for k in cookies)
+
+    assert parsed.headers["user-agent"] == "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Edge/158.0"
+    assert parsed.headers["sec-ch-ua"] == '"Chromium";v="158"'
+    assert parsed.headers["origin"] == "https://www.xiaohongshu.com"
+    assert not any(k.startswith("^") for k in parsed.headers)
+    for transient in ("x-s", "x-s-common", "x-t", "x-b3-traceid", "xy-direction", "cookie"):
+        assert transient not in parsed.headers
+
+
+@pytest.mark.asyncio
+async def test_xhs_shared_count_image_urls_and_empty_seo_does_not_mask_rate_limit() -> None:
+    cred = CredentialContext(cookie_str=SYNTHETIC_COOKIE)
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/api/sns/web/v1/search/notes":
+            return httpx.Response(
+                200,
+                json={
+                    "success": True,
+                    "code": 0,
+                    "data": {
+                        "items": [
+                            {
+                                "id": "note_img_001",
+                                "xsec_token": "tok_img_1",
+                                "note_card": {
+                                    "display_title": "图集测试",
+                                    "type": "normal",
+                                    "user": {"user_id": "u1", "nickname": "Tester"},
+                                    "interact_info": {
+                                        "liked_count": "10",
+                                        "collected_count": "5",
+                                        "comment_count": "2",
+                                        "shared_count": "17",
+                                    },
+                                    "image_list": [
+                                        {
+                                            "url_pre": "http://sns-webpic-qc.xhscdn.com/prv_1",
+                                            "info_list": [
+                                                {"image_scene": "WB_PRV", "url": "http://sns-webpic-qc.xhscdn.com/prv_1"},
+                                                {"image_scene": "WB_DFT", "url": "http://sns-webpic-qc.xhscdn.com/dft_1"},
+                                            ],
+                                        },
+                                        {
+                                            "url_default": "http://sns-webpic-qc.xhscdn.com/dft_2",
+                                        },
+                                    ],
+                                },
+                            }
+                        ]
+                    },
+                },
+            )
+        if request.url.path == "/api/sns/web/v1/feed":
+            return httpx.Response(461, json={"success": False, "code": 300015, "msg": "captcha"})
+        if request.url.path == "/api/sns/web/worldcup/note/seo":
+            return httpx.Response(
+                200,
+                json={
+                    "success": True,
+                    "code": 0,
+                    "data": {
+                        "items": [
+                            {
+                                "note_id": "note_img_001",
+                                "indexable": False,
+                                "robots": "noindex,nofollow,nosnippet",
+                                "reason": "not_in_allowlist",
+                            }
+                        ]
+                    },
+                },
+            )
+        return httpx.Response(404)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        conn = XiaohongshuConnector(http_client=client)
+        notes = await conn.search_notes("港卡", 10, cred)
+        assert len(notes) == 1
+        assert notes[0].shares == 17
+        assert notes[0].image_urls == [
+            "https://sns-webpic-qc.xhscdn.com/dft_1",
+            "https://sns-webpic-qc.xhscdn.com/dft_2",
+        ]
+        assert notes[0].cover_url == "https://sns-webpic-qc.xhscdn.com/dft_1"
+
+        # Empty allowlist SEO response must NOT swallow the 461 ConnectorRateLimitError from /v1/feed
+        with pytest.raises(ConnectorRateLimitError):
+            await conn.fetch_note_detail("note_img_001", cred, xsec_token="tok_img_1")

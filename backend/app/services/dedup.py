@@ -59,8 +59,25 @@ async def upsert_notes_for_topic(
                 existing_item.title = item.title
             if item.xsec_token and not existing_item.xsec_token:
                 existing_item.xsec_token = item.xsec_token
+            if item.cover_url and not existing_item.cover_url:
+                existing_item.cover_url = item.cover_url
+            if item.image_urls:
+                if len(item.image_urls) >= len(existing_item.image_urls):
+                    existing_item.image_urls = _merge_ordered(item.image_urls, existing_item.image_urls)
+                else:
+                    existing_item.image_urls = _merge_ordered(existing_item.image_urls, item.image_urls)
+            if item.local_images and not existing_item.local_images:
+                existing_item.local_images = list(item.local_images)
+            if item.published_at and (
+                existing_item.published_at is None
+                or (item.published_at_is_exact and not existing_item.published_at_is_exact)
+            ):
+                existing_item.published_at = item.published_at
+                existing_item.published_at_is_exact = item.published_at_is_exact
             if item.tags:
                 existing_item.tags = _merge_ordered(existing_item.tags, item.tags)
+            if item.raw_payload and not existing_item.raw_payload:
+                existing_item.raw_payload = item.raw_payload
             existing_item.likes = max(existing_item.likes, item.likes)
             existing_item.collects = max(existing_item.collects, item.collects)
             existing_item.comments = max(existing_item.comments, item.comments)
@@ -93,6 +110,8 @@ async def upsert_notes_for_topic(
                 note_url=item.note_url,
                 xsec_token=item.xsec_token,
                 cover_url=item.cover_url,
+                image_urls_json=list(item.image_urls or []),
+                local_images_json=list(item.local_images or []),
                 tags_json=list(item.tags or []),
                 published_at=item.published_at,
                 latest_likes=item.likes,
@@ -140,9 +159,17 @@ async def upsert_notes_for_topic(
                 note.xsec_token = item.xsec_token
             if item.cover_url:
                 note.cover_url = item.cover_url
+            if item.image_urls:
+                existing_urls = list(note.image_urls_json or [])
+                if not existing_urls or len(item.image_urls) >= len(existing_urls):
+                    note.image_urls_json = list(dict.fromkeys(item.image_urls))
+                else:
+                    note.image_urls_json = _merge_ordered(existing_urls, item.image_urls)
+            if item.local_images:
+                note.local_images_json = list(item.local_images)
             if item.tags:
                 note.tags_json = _merge_ordered(note.tags_json, item.tags)
-            if item.published_at and note.published_at is None:
+            if item.published_at and (note.published_at is None or item.published_at_is_exact):
                 note.published_at = item.published_at
             if item.raw_payload:
                 note.raw_payload_json = item.raw_payload

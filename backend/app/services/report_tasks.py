@@ -33,6 +33,7 @@ def report_task_to_schema(task: ReportGenerationTask) -> ReportTaskOut:
         message=task.message,
         days=task.days,
         include_already_reported=task.include_already_reported,
+        include_images=task.include_images,
         dry_run=task.dry_run,
         allow_extractive_fallback=task.allow_extractive_fallback,
         report_id=task.report_id,
@@ -69,6 +70,7 @@ async def enqueue_report_task(
         message="任务已加入队列，等待开始...",
         days=payload.days,
         include_already_reported=payload.include_already_reported,
+        include_images=payload.include_images,
         dry_run=payload.dry_run,
         allow_extractive_fallback=payload.allow_extractive_fallback,
         custom_prompt_override=(
@@ -108,6 +110,7 @@ async def _run_report_task(task_id: int) -> None:
             topic_id = task.topic_id
             days = task.days
             include_already_reported = task.include_already_reported
+            include_images = bool(getattr(task, "include_images", True))
             channel_ids = list(task.channel_ids_json) if task.channel_ids_json else None
             dry_run = task.dry_run
             allow_extractive_fallback = task.allow_extractive_fallback
@@ -137,6 +140,7 @@ async def _run_report_task(task_id: int) -> None:
                 dry_run=dry_run,
                 allow_extractive_fallback=allow_extractive_fallback,
                 custom_prompt_override=custom_prompt_override,
+                include_images=include_images,
                 progress_cb=_progress_cb,
             )
 

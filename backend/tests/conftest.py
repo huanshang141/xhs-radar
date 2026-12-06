@@ -23,6 +23,7 @@ def _isolate_env(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
     monkeypatch.setenv("SERVE_FRONTEND_DIST", "false")
     monkeypatch.setenv("ALLOW_EXTRACTIVE_FALLBACK", "false")
     monkeypatch.setenv("CRAWL_ENABLE_PACING", "false")
+    monkeypatch.setenv("MEDIA_DIR", str(tmp_path / "media"))
     reset_settings_cache()
     yield db_file
     reset_settings_cache()

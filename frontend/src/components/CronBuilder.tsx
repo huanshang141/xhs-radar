@@ -327,16 +327,16 @@ export function CronBuilder({
       {/* Live Human-Readable Summary & Next 3 Runs */}
       {preview && (
         <div
-          className={`rounded-xl border border-slate-200/90 bg-slate-50/70 p-3.5 text-xs ${
+          className={`rounded-xl border p-3.5 text-xs ${
             preview.valid
-              ? 'border-l-[3px] border-l-emerald-500 text-slate-800'
-              : 'border-l-[3px] border-l-rose-500 text-rose-800'
+              ? 'border-[#FFE4E6] bg-[#FFF1F2]/40 text-slate-800'
+              : 'border-rose-300 bg-rose-50 text-rose-800'
           }`}
         >
           <div className="flex items-center gap-2 font-semibold">
             <CalendarClock
               className={`h-4 w-4 shrink-0 ${
-                preview.valid ? 'text-emerald-600' : 'text-rose-600'
+                preview.valid ? 'text-[#FF2442]' : 'text-rose-600'
               }`}
             />
             <span>
@@ -351,9 +351,9 @@ export function CronBuilder({
                 {preview.next_runs.map((ts) => (
                   <span
                     key={ts}
-                    className="inline-flex items-center gap-1 rounded-md border border-slate-200/80 bg-white px-2.5 py-1 font-mono text-[11px] text-slate-700"
+                    className="inline-flex items-center gap-1 rounded-md border border-[#FFE4E6]/80 bg-white px-2.5 py-1 font-mono text-[11px] text-slate-700"
                   >
-                    <Clock className="h-3 w-3 text-slate-400" />
+                    <Clock className="h-3 w-3 text-[#FF2442]/70" />
                     {ts}
                   </span>
                 ))}

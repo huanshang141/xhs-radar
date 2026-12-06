@@ -6,9 +6,15 @@ from datetime import UTC, datetime
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi.responses import FileResponse
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.connectors.base import (
+    ConnectorAuthError,
+    ConnectorError,
+    ConnectorRateLimitError,
+)
 from app.db import get_db
 from app.models.entities import Note, NoteSnapshot, TopicNote
 from app.models.schemas import (
@@ -20,6 +26,8 @@ from app.models.schemas import (
     OptionalQueryInt,
     OptionalQueryStr,
 )
+from app.services.crawler import refresh_single_note_by_id
+from app.services.media_storage import resolve_local_image_path
 from app.services.trends import ensure_utc, load_note_topic_map, note_to_schema
 
 router = APIRouter(prefix="/notes", tags=["notes"])
@@ -121,3 +129,59 @@ async def get_note_detail(
         note=note_to_schema(note, topic_map.get(note.id)),
         snapshots=snapshots,
     )
+
+
+@router.get("/{note_id}/images/{image_index}")
+async def get_note_local_image(
+    note_id: int,
+    image_index: int,
+    session: AsyncSession = Depends(get_db),
+) -> FileResponse:
+    note = await session.get(Note, note_id)
+    if note is None:
+        raise HTTPException(status_code=404, detail=f"Note {note_id} not found")
+
+    matched = next(
+        (
+            item
+            for item in (note.local_images_json or [])
+            if isinstance(item, dict) and int(item.get("index", -1)) == image_index
+        ),
+        None,
+    )
+    if matched is None:
+        raise HTTPException(status_code=404, detail=f"Image {image_index} not found for note {note_id}")
+
+    file_path = resolve_local_image_path(str(matched.get("rel_path") or ""))
+    if file_path is None:
+        raise HTTPException(status_code=404, detail="Local image file missing on disk")
+
+    return FileResponse(
+        path=file_path,
+        media_type=str(matched.get("mime_type") or "image/webp"),
+        headers={"Cache-Control": "public, max-age=86400"},
+    )
+
+
+@router.post("/{note_id}/refresh", response_model=NoteDetailResponse)
+async def refresh_note_detail(
+    note_id: int,
+    force_images: bool = Query(default=False),
+    session: AsyncSession = Depends(get_db),
+) -> NoteDetailResponse:
+    try:
+        note = await refresh_single_note_by_id(
+            session,
+            note_id,
+            force_images=force_images,
+        )
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ConnectorAuthError as exc:
+        raise HTTPException(status_code=400, detail=f"平台凭证无效或已过期：{exc}") from exc
+    except ConnectorRateLimitError as exc:
+        raise HTTPException(status_code=429, detail=f"触发小红书风控限流：{exc}") from exc
+    except ConnectorError as exc:
+        raise HTTPException(status_code=502, detail=f"拉取笔记详情失败：{exc}") from exc
+
+    return await get_note_detail(note.id, session=session)

@@ -115,7 +115,6 @@ export function SettingsPage() {
     <div className="space-y-6">
       <div>
         <h1 className="text-xl font-bold tracking-tight text-[#0F172A] sm:text-2xl">{t('settings.title')}</h1>
-        <p className="mt-1 text-sm text-slate-500">{t('settings.subtitle')}</p>
       </div>
 
       {/* Tabs */}
@@ -355,7 +354,6 @@ function CredentialsTab() {
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h2 className="text-base font-semibold text-slate-900">{t('cred.title')}</h2>
-          <p className="text-xs text-slate-500">{t('cred.subtitle')}</p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <button
@@ -473,7 +471,6 @@ function CredentialsTab() {
         open={modalOpen}
         onClose={() => setModalOpen(false)}
         title={t('cred.modalTitle')}
-        subtitle={t('cred.modalSubtitle')}
         maxWidthClass="max-w-xl"
       >
         <form onSubmit={handleCreate} className="space-y-4">
@@ -555,7 +552,6 @@ function CredentialsTab() {
         open={qrModalOpen}
         onClose={closeQrModal}
         title={t('cred.qrModalTitle')}
-        subtitle={t('cred.qrModalSubtitle')}
         maxWidthClass="max-w-md"
       >
         <div className="space-y-4">
@@ -634,8 +630,6 @@ function CredentialsTab() {
               </>
             )}
           </div>
-
-          <p className="text-[11px] text-slate-500">{t('cred.qrTip')}</p>
         </div>
       </Modal>
     </div>
@@ -794,7 +788,6 @@ function LLMProvidersTab() {
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h2 className="text-base font-semibold text-slate-900">{t('llm.title')}</h2>
-          <p className="text-xs text-slate-500">{t('llm.subtitle')}</p>
         </div>
         <button
           type="button"
@@ -1222,7 +1215,6 @@ function PromptsTab() {
               </>
             )}
           </div>
-          <p className="mt-1 text-xs text-slate-500">{t('prompts.subtitle')}</p>
         </div>
         {data?.updated_at && (
           <span className="text-xs text-slate-400 tabular-nums">
@@ -1398,7 +1390,6 @@ function PromptsTab() {
             <History className="h-4 w-4 text-[#FF2442]" />
             <h3 className="text-sm font-semibold text-slate-900">{t('prompts.historyTitle')}</h3>
           </div>
-          <p className="mt-0.5 text-xs text-slate-500">{t('prompts.historySubtitle')}</p>
 
           <div className="mt-4 divide-y divide-slate-100 rounded-xl border border-slate-200">
             {data.versions.map((ver) => (
@@ -1761,7 +1752,6 @@ function ChannelsTab() {
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h2 className="text-base font-semibold text-slate-900">{t('chan.title')}</h2>
-          <p className="text-xs text-slate-500">{t('chan.subtitle')}</p>
         </div>
         <button
           type="button"
@@ -2185,7 +2175,6 @@ function ExtensionsTab() {
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <h2 className="text-base font-semibold text-slate-900">{t('ext.title')}</h2>
-            <p className="text-xs text-slate-500">{t('ext.subtitle')}</p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
             {status && (
@@ -2372,7 +2361,6 @@ function ExtensionsTab() {
             <Bot className="h-4 w-4 text-[#FF2442]" />
             {t('ext.sandboxTitle')}
           </h3>
-          <p className="mt-1 text-xs text-slate-500">{t('ext.sandboxDesc')}</p>
 
           <form onSubmit={handleAssistantQuery} className="mt-4 flex gap-2">
             <input
@@ -2514,7 +2502,6 @@ function RiskControlTab() {
     <div className="space-y-6">
       <div>
         <h2 className="text-base font-semibold text-slate-900">{t('risk.title')}</h2>
-        <p className="mt-0.5 text-xs text-slate-500">{t('risk.subtitle')}</p>
       </div>
 
       {/* Cooldown Status Banner */}
@@ -2910,7 +2897,6 @@ function ConfigBackupTab() {
     <div className="space-y-6">
       <div>
         <h2 className="text-base font-semibold text-slate-900">{t('backup.title')}</h2>
-        <p className="mt-0.5 text-xs text-slate-500">{t('backup.subtitle')}</p>
       </div>
 
       <div className="flex items-start gap-2.5 rounded-xl border border-sky-200 bg-sky-50/70 p-3.5 text-xs text-sky-900">
@@ -2923,7 +2909,6 @@ function ConfigBackupTab() {
         <section className="space-y-4 rounded-xl border border-[#E2E8F0] bg-white p-5 shadow-sm">
           <div>
             <h3 className="text-sm font-semibold text-slate-900">{t('backup.exportTitle')}</h3>
-            <p className="mt-0.5 text-xs text-slate-500">{t('backup.exportDesc')}</p>
           </div>
 
           <div className="space-y-2">
@@ -2982,7 +2967,6 @@ function ConfigBackupTab() {
           <div className="flex flex-wrap items-start justify-between gap-2">
             <div>
               <h3 className="text-sm font-semibold text-slate-900">{t('backup.importTitle')}</h3>
-              <p className="mt-0.5 text-xs text-slate-500">{t('backup.importDesc')}</p>
             </div>
             <input
               ref={fileInputRef}

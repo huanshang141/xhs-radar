@@ -58,7 +58,6 @@ export function OverviewPage() {
       <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
         <div>
           <h1 className="text-xl font-bold tracking-tight text-[#0F172A] sm:text-2xl">{t('overview.title')}</h1>
-          <p className="mt-1 text-sm text-slate-500">{t('overview.subtitle')}</p>
         </div>
         <div className="flex flex-wrap items-center gap-2.5">
           <button
@@ -111,35 +110,30 @@ export function OverviewPage() {
             value={formatNumber(data?.total_notes ?? 0, locale)}
             icon={SearchCheck}
             accent="coral"
-            hint={t('overview.kpi.totalNotesHint')}
           />
           <KpiCard
             label={t('overview.kpi.activeTopics')}
             value={formatNumber(data?.active_topics ?? 0, locale)}
             icon={Tags}
             accent="indigo"
-            hint={t('overview.kpi.activeTopicsHint')}
           />
           <KpiCard
             label={t('overview.kpi.totalRuns')}
             value={formatNumber(data?.total_runs ?? 0, locale)}
             icon={Activity}
             accent="slate"
-            hint={t('overview.kpi.totalRunsHint')}
           />
           <KpiCard
             label={t('overview.kpi.reports')}
             value={formatNumber(data?.total_reports ?? 0, locale)}
             icon={FileBarChart2}
             accent="emerald"
-            hint={t('overview.kpi.reportsHint')}
           />
           <KpiCard
             label={t('overview.kpi.avgHeat')}
             value={formatHeat(data?.avg_heat_score ?? 0, locale)}
             icon={Flame}
             accent="amber"
-            hint={t('overview.kpi.avgHeatHint')}
             className="col-span-2 lg:col-span-1"
           />
         </div>
@@ -155,7 +149,6 @@ export function OverviewPage() {
               </div>
               <div className="min-w-0">
                 <h2 className="text-sm font-semibold text-slate-900">{t('overview.activeLlm')}</h2>
-                <p className="text-xs text-slate-500">{t('overview.activeLlmDesc')}</p>
               </div>
             </div>
             <Link
@@ -199,7 +192,6 @@ export function OverviewPage() {
               </div>
               <div className="min-w-0">
                 <h2 className="text-sm font-semibold text-slate-900">{t('overview.activeCred')}</h2>
-                <p className="text-xs text-slate-500">{t('overview.activeCredDesc')}</p>
               </div>
             </div>
             <Link
@@ -238,7 +230,6 @@ export function OverviewPage() {
           <div className="flex items-center justify-between gap-3 border-b border-slate-100 px-4 py-3.5 sm:px-5 sm:py-4">
             <div className="min-w-0">
               <h2 className="text-sm font-semibold text-slate-900">{t('overview.recentRuns')}</h2>
-              <p className="text-xs text-slate-500">{t('overview.recentRunsDesc')}</p>
             </div>
             <Link
               to="/topics"
@@ -335,7 +326,6 @@ export function OverviewPage() {
           <div className="flex items-center justify-between gap-3 border-b border-slate-100 px-4 py-3.5 sm:px-5 sm:py-4">
             <div className="min-w-0">
               <h2 className="text-sm font-semibold text-slate-900">{t('overview.topNotes')}</h2>
-              <p className="text-xs text-slate-500">{t('overview.topNotesDesc')}</p>
             </div>
             <Link
               to="/notes"

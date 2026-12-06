@@ -36,6 +36,7 @@ class AnthropicCompatibleAdapter(LLMProviderAdapter):
         self.timeout = timeout
         self.max_retries = max_retries
         self._external_client = http_client
+        self.last_usage: dict[str, int] | None = None
 
     def _messages_url(self) -> str:
         if self.base_url.endswith("/v1/messages"):
@@ -46,19 +47,45 @@ class AnthropicCompatibleAdapter(LLMProviderAdapter):
 
     async def complete(
         self,
-        messages: list[dict[str, str]],
+        messages: list[dict[str, Any]],
         *,
         json_mode: bool = False,
     ) -> str:
+        self.last_usage = None
         system_parts: list[str] = []
-        chat_messages: list[dict[str, str]] = []
+        chat_messages: list[dict[str, Any]] = []
+        has_images = False
         for msg in messages:
-            role = msg.get("role", "user")
+            role = str(msg.get("role", "user"))
             content = msg.get("content", "")
             if role == "system":
-                system_parts.append(content)
+                system_parts.append(str(content))
+            elif isinstance(content, list):
+                blocks: list[dict[str, Any]] = []
+                for block in content:
+                    if not isinstance(block, dict):
+                        continue
+                    btype = block.get("type")
+                    if btype == "text":
+                        blocks.append({"type": "text", "text": str(block.get("text", ""))})
+                    elif btype == "image_base64":
+                        mime = str(block.get("mime_type") or "image/webp")
+                        b64 = str(block.get("data") or "")
+                        if b64:
+                            has_images = True
+                            blocks.append(
+                                {
+                                    "type": "image",
+                                    "source": {
+                                        "type": "base64",
+                                        "media_type": mime,
+                                        "data": b64,
+                                    },
+                                }
+                            )
+                chat_messages.append({"role": role, "content": blocks or ""})
             else:
-                chat_messages.append({"role": role, "content": content})
+                chat_messages.append({"role": role, "content": str(content)})
 
         if json_mode:
             system_parts.append("Respond ONLY with valid JSON.")
@@ -104,6 +131,17 @@ class AnthropicCompatibleAdapter(LLMProviderAdapter):
                 continue
 
             if resp.status_code in (400, 401, 403, 404, 429) or resp.status_code >= 500:
+                if resp.status_code == 400 and has_images:
+                    low = resp.text.lower()
+                    if any(
+                        tok in low
+                        for tok in ("image", "vision", "multimodal", "media_type", "unsupported")
+                    ):
+                        raise LLMError(
+                            "当前激活模型不支持图片输入，请在生成报告时取消勾选「附带笔记原图」或切换支持视觉的多模态模型。"
+                            f"原始错误：{resp.text[:300]}",
+                            status_code=400,
+                        )
                 raise LLMError(
                     f"Anthropic API error ({resp.status_code}): {resp.text[:400]}",
                     status_code=resp.status_code,
@@ -111,6 +149,15 @@ class AnthropicCompatibleAdapter(LLMProviderAdapter):
 
             resp.raise_for_status()
             data = resp.json()
+            usage = data.get("usage")
+            if isinstance(usage, dict):
+                in_tok = int(usage.get("input_tokens") or 0)
+                out_tok = int(usage.get("output_tokens") or 0)
+                self.last_usage = {
+                    "prompt_tokens": in_tok,
+                    "completion_tokens": out_tok,
+                    "total_tokens": in_tok + out_tok,
+                }
             blocks = data.get("content") or []
             text_chunks = [
                 str(block.get("text", ""))

@@ -180,6 +180,7 @@ async def generate_report(
     dry_run: bool = False,
     allow_extractive_fallback: bool = False,
     custom_prompt_override: str | None = None,
+    include_images: bool = True,
     progress_cb: Callable[[str, int, str], Awaitable[None]] | None = None,
 ) -> Report:
     async def _emit(stage: str, pct: int, msg: str) -> None:
@@ -261,6 +262,7 @@ async def generate_report(
             keywords=topic.keywords_json if topic else None,
             period_days=days,
             locale=locale,
+            include_images=include_images,
         )
     finally:
         if adapter is not None and hasattr(adapter, "aclose"):
@@ -280,6 +282,9 @@ async def generate_report(
     )
 
     await _emit("saving_report", 80, "正在保存周期报告与更新笔记收录标记...")
+    structured_payload = summary_output.model_dump()
+    if summarizer.last_analysis_meta:
+        structured_payload["analysis_meta"] = dict(summarizer.last_analysis_meta)
     report = Report(
         topic_id=topic_id,
         title=f"{topic_name} · {now.strftime('%Y-%m-%d %H:%M UTC')}",
@@ -290,7 +295,7 @@ async def generate_report(
         prompt_version_id=prompt_ver_id,
         prompt_version_label=prompt_ver_label,
         summary_markdown=summary_markdown,
-        structured_json=summary_output.model_dump(),
+        structured_json=structured_payload,
         note_count=len(candidates),
         dispatch_status="pending",
         dispatch_log_json=[],

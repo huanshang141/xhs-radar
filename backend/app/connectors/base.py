@@ -46,8 +46,11 @@ class NormalizedNote(BaseModel):
     note_url: str
     xsec_token: str | None = None
     cover_url: str | None = None
+    image_urls: list[str] = Field(default_factory=list)
+    local_images: list[dict[str, Any]] = Field(default_factory=list)
     tags: list[str] = Field(default_factory=list)
     published_at: datetime | None = None
+    published_at_is_exact: bool = False
     likes: int = 0
     collects: int = 0
     comments: int = 0

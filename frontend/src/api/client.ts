@@ -227,6 +227,11 @@ export const api = {
     offset?: number
   }) => request<NotesListResponse>(`/api/v1/notes${buildQuery(params ?? {})}`),
   getNoteDetail: (noteId: number) => request<NoteDetailResponse>(`/api/v1/notes/${noteId}`),
+  refreshNote: (noteId: number, forceImages = false) =>
+    request<NoteDetailResponse>(
+      `/api/v1/notes/${noteId}/refresh${buildQuery({ force_images: forceImages })}`,
+      { method: 'POST' },
+    ),
 
   // Heat Trend Analytics
   getTrends: (params?: { topic_id?: number | string; days?: number; bucket?: 'day' | 'hour' }) =>

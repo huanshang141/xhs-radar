@@ -46,6 +46,7 @@ export function ReportsPage() {
   const [genTopicId, setGenTopicId] = useState<string>('')
   const [genDays, setGenDays] = useState(7)
   const [genIncludeReported, setGenIncludeReported] = useState(false)
+  const [genIncludeImages, setGenIncludeImages] = useState(true)
   const [genChannelIds, setGenChannelIds] = useState<number[]>([])
   const [genDryRun, setGenDryRun] = useState(true)
   const [genExtractiveFallback, setGenExtractiveFallback] = useState(true)
@@ -177,6 +178,7 @@ export function ReportsPage() {
         topic_id: genTopicId ? Number(genTopicId) : null,
         days: Number(genDays) || 7,
         include_already_reported: genIncludeReported,
+        include_images: genIncludeImages,
         channel_ids: genChannelIds.length > 0 ? genChannelIds : null,
         dry_run: genDryRun,
         allow_extractive_fallback: genExtractiveFallback,
@@ -235,6 +237,7 @@ export function ReportsPage() {
   const enabledChannels = channels.filter((c) => c.enabled)
   const cannotDispatch = enabledChannels.length === 0 && dispatchChannelIds.length === 0
   const structured = selectedReport?.structured_json ?? {}
+  const analysisMeta = structured.analysis_meta
   const highlights = Array.isArray(structured.user_interest_highlights)
     ? structured.user_interest_highlights
     : []
@@ -248,7 +251,6 @@ export function ReportsPage() {
       <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
         <div>
           <h1 className="text-xl font-bold tracking-tight text-[#0F172A] sm:text-2xl">{t('reports.title')}</h1>
-          <p className="mt-1 text-sm text-slate-500">{t('reports.subtitle')}</p>
         </div>
         <div className="flex flex-wrap items-center gap-2.5">
           <button
@@ -388,11 +390,6 @@ export function ReportsPage() {
                         <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-600">
                           {stageLabel}
                         </span>
-                        {task.llm_model && (
-                          <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-600">
-                            {task.llm_provider_name || 'LLM'} · {task.llm_model}
-                          </span>
-                        )}
                       </div>
                       <p className="text-xs text-slate-600">
                         {task.message || stageLabel}
@@ -538,15 +535,6 @@ export function ReportsPage() {
                           label={`${t('reports.sentimentPrefix')}: ${String(structured.overall_sentiment)}`}
                         />
                       )}
-                      <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-medium text-slate-600">
-                        {selectedReport.llm_provider_name || 'System'} ·{' '}
-                        {selectedReport.llm_model || t('reports.extractiveTag')}
-                      </span>
-                      {selectedReport.prompt_version_label && (
-                        <span className="rounded-full border border-violet-200 bg-violet-50 px-2.5 py-0.5 text-xs font-medium text-violet-700">
-                          Prompt {selectedReport.prompt_version_label}
-                        </span>
-                      )}
                     </div>
                     <h2 className="mt-2.5 break-words text-lg font-bold text-[#0F172A] sm:text-xl">
                       {selectedReport.title}
@@ -586,6 +574,30 @@ export function ReportsPage() {
                   </div>
                 ) : (
                   <>
+                    {analysisMeta && (
+                      <div className="flex flex-wrap items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-[11px] text-slate-600 tabular-nums">
+                        <span className="font-semibold text-slate-700">
+                          {t('reports.analysisMetaTitle')}
+                        </span>
+                        <span>
+                          {t('reports.analysisMetaImages', {
+                            count: analysisMeta.images_sent_count ?? 0,
+                            notes: analysisMeta.notes_with_images_count ?? 0,
+                            mb: ((analysisMeta.images_total_bytes ?? 0) / (1024 * 1024)).toFixed(2),
+                          })}
+                        </span>
+                        {analysisMeta.llm_usage && (
+                          <span className="rounded bg-white px-2 py-0.5 font-medium text-slate-700 shadow-sm">
+                            {t('reports.analysisMetaTokens', {
+                              prompt: analysisMeta.llm_usage.prompt_tokens ?? 0,
+                              completion: analysisMeta.llm_usage.completion_tokens ?? 0,
+                              total: analysisMeta.llm_usage.total_tokens ?? 0,
+                            })}
+                          </span>
+                        )}
+                      </div>
+                    )}
+
                     {/* Executive Summary */}
                     {structured.executive_summary && (
                       <div className="rounded-xl border border-[#FFE4E6] bg-[#FFF1F2]/40 p-4">
@@ -767,7 +779,6 @@ export function ReportsPage() {
         open={genOpen}
         onClose={() => setGenOpen(false)}
         title={t('reports.modalGenTitle')}
-        subtitle={t('reports.modalGenSubtitle')}
       >
         <form onSubmit={handleGenerate} className="space-y-4">
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
@@ -824,6 +835,15 @@ export function ReportsPage() {
           </div>
 
           <div className="space-y-2">
+            <label className="flex items-center gap-2 text-xs font-medium text-slate-700">
+              <input
+                type="checkbox"
+                checked={genIncludeImages}
+                onChange={(e) => setGenIncludeImages(e.target.checked)}
+                className="h-4 w-4 rounded border-slate-300 text-[#FF2442]"
+              />
+              {t('reports.includeImages')}
+            </label>
             <label className="flex items-center gap-2 text-xs font-medium text-slate-700">
               <input
                 type="checkbox"

@@ -223,6 +223,14 @@ export interface ChannelTestResponse {
   error: string | null
 }
 
+export interface NoteImageOut {
+  index: number
+  url: string
+  mime_type: string
+  size_bytes: number
+  source_url?: string | null
+}
+
 export interface NoteOut {
   id: number
   platform: string
@@ -237,6 +245,8 @@ export interface NoteOut {
   author_name: string | null
   note_url: string
   cover_url: string | null
+  image_urls: string[]
+  local_images: NoteImageOut[]
   tags: string[]
   published_at: string | null
   latest_likes: number
@@ -314,12 +324,25 @@ export interface UserInterestHighlight {
   relevance_score: number
 }
 
+export interface ReportAnalysisMeta {
+  include_images_requested?: boolean
+  images_sent_count?: number
+  images_total_bytes?: number
+  notes_with_images_count?: number
+  llm_usage?: {
+    prompt_tokens?: number
+    completion_tokens?: number
+    total_tokens?: number
+  } | null
+}
+
 export interface ReportStructuredJson {
   executive_summary?: string
   key_insights?: string[]
   user_interest_highlights?: UserInterestHighlight[]
   overall_sentiment?: string
   recommended_actions?: string[]
+  analysis_meta?: ReportAnalysisMeta
   [key: string]: unknown
 }
 
@@ -356,6 +379,7 @@ export interface ReportGenerateRequest {
   topic_id?: number | null
   days?: number
   include_already_reported?: boolean
+  include_images?: boolean
   channel_ids?: number[] | null
   dry_run?: boolean
   allow_extractive_fallback?: boolean
@@ -382,6 +406,7 @@ export interface ReportTaskOut {
   message: string | null
   days: number
   include_already_reported: boolean
+  include_images?: boolean
   dry_run: boolean
   allow_extractive_fallback: boolean
   report_id: number | null
@@ -544,6 +569,7 @@ export interface ScheduleJobCreate {
   name: string
   job_type: ScheduleJobType
   topic_id?: number | null
+  topic_ids?: number[]
   trigger_type: ScheduleTriggerType
   interval_minutes?: number | null
   cron_expr?: string | null
@@ -562,6 +588,8 @@ export interface ScheduleJobOut {
   job_type: ScheduleJobType | string
   topic_id: number | null
   topic_name?: string | null
+  topic_ids?: number[]
+  topic_names?: string[]
   trigger_type: ScheduleTriggerType | string
   interval_minutes: number | null
   cron_expr: string | null

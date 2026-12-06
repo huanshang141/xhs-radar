@@ -28,11 +28,12 @@ class LLMProviderAdapter(ABC):
     """Abstract interface for OpenAI-compatible, Anthropic-compatible, and custom LLM adapters."""
 
     provider_type: str
+    last_usage: dict[str, int] | None = None
 
     @abstractmethod
     async def complete(
         self,
-        messages: list[dict[str, str]],
+        messages: list[dict[str, Any]],
         *,
         json_mode: bool = False,
     ) -> str:

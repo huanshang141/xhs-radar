@@ -248,7 +248,6 @@ export function TopicsPage() {
       <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
         <div>
           <h1 className="text-xl font-bold tracking-tight text-[#0F172A] sm:text-2xl">{t('topics.title')}</h1>
-          <p className="mt-1 text-sm text-slate-500">{t('topics.subtitle')}</p>
         </div>
         <div className="flex flex-wrap items-center gap-2.5">
           <Link
@@ -451,268 +450,220 @@ export function TopicsPage() {
             ? t('topics.modalEditTitle', { name: editingTopic.name })
             : t('topics.modalCreateTitle')
         }
-        subtitle={t('topics.modalSubtitle')}
-        maxWidthClass="max-w-xl"
+        maxWidthClass="max-w-2xl"
       >
-        <form onSubmit={handleSave} className="space-y-4">
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-            <div>
-              <label className="block text-xs font-semibold text-slate-700">{t('topics.fieldName')}</label>
-              <input
-                type="text"
-                required
-                value={form.name}
-                onChange={(e) => setForm((p) => ({ ...p, name: e.target.value }))}
-                placeholder={t('topics.fieldNamePlaceholder')}
-                className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-[#FF2442] focus:outline-none focus:ring-1 focus:ring-[#FF2442]"
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-semibold text-slate-700">{t('topics.fieldPlatform')}</label>
-              <Select
-                ariaLabel={t('topics.fieldPlatform')}
-                value={form.platform}
-                onChange={(val) => setForm((p) => ({ ...p, platform: val }))}
-                className="mt-1 w-full"
-                options={[
-                  { value: 'xiaohongshu', label: t('topics.platformXhs') },
-                  { value: 'rss', label: t('topics.platformRss') },
-                ]}
-              />
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-            <div>
-              <label className="block text-xs font-semibold text-slate-700">
-                {t('topics.fieldSearchSort')}
-              </label>
-              <Select
-                ariaLabel={t('topics.fieldSearchSort')}
-                value={form.search_sort}
-                onChange={(val) => setForm((p) => ({ ...p, search_sort: val as SearchSort }))}
-                className="mt-1 w-full"
-                options={[
-                  { value: 'time_descending', label: t('topics.sortTimeDesc') },
-                  { value: 'general', label: t('topics.sortGeneral') },
-                  { value: 'popularity_descending', label: t('topics.sortPopularityDesc') },
-                ]}
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-semibold text-slate-700">
-                {t('topics.fieldMaxAgeDays')}
-              </label>
-              <input
-                type="number"
-                min={1}
-                max={365}
-                placeholder={t('topics.maxAgeUnlimited')}
-                value={form.max_note_age_days}
-                onChange={(e) => setForm((p) => ({ ...p, max_note_age_days: e.target.value }))}
-                className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm tabular-nums focus:border-[#FF2442] focus:outline-none"
-              />
-              <div className="mt-1.5 flex flex-wrap gap-1">
-                {[
-                  { label: t('topics.maxAgeUnlimited'), val: '' },
-                  { label: t('topics.maxAgeDaysSuffix', { days: 1 }), val: '1' },
-                  { label: t('topics.maxAgeDaysSuffix', { days: 3 }), val: '3' },
-                  { label: t('topics.maxAgeDaysSuffix', { days: 7 }), val: '7' },
-                ].map((opt) => (
-                  <button
-                    key={opt.label}
-                    type="button"
-                    onClick={() => setForm((p) => ({ ...p, max_note_age_days: opt.val }))}
-                    className={`rounded px-1.5 py-0.5 text-[10px] font-medium ${
-                      form.max_note_age_days === opt.val
-                        ? 'bg-[#0F172A] text-white'
-                        : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
-                    }`}
-                  >
-                    {opt.label}
-                  </button>
-                ))}
+        <form onSubmit={handleSave} className="space-y-5">
+          {/* Group 1: Basic Info */}
+          <div className="space-y-4">
+            <h3 className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+              {t('topics.groupBasic')}
+            </h3>
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+              <div>
+                <label className="block text-xs font-semibold text-slate-700">{t('topics.fieldName')}</label>
+                <input
+                  type="text"
+                  required
+                  value={form.name}
+                  onChange={(e) => setForm((p) => ({ ...p, name: e.target.value }))}
+                  placeholder={t('topics.fieldNamePlaceholder')}
+                  className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-[#FF2442] focus:outline-none focus:ring-1 focus:ring-[#FF2442]"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-700">{t('topics.fieldPlatform')}</label>
+                <Select
+                  ariaLabel={t('topics.fieldPlatform')}
+                  value={form.platform}
+                  onChange={(val) => setForm((p) => ({ ...p, platform: val }))}
+                  className="mt-1 w-full"
+                  options={[
+                    { value: 'xiaohongshu', label: t('topics.platformXhs') },
+                    { value: 'rss', label: t('topics.platformRss') },
+                  ]}
+                />
               </div>
             </div>
-            <div>
-              <label className="block text-xs font-semibold text-slate-700">
-                {t('topics.fieldReportSort')}
-              </label>
-              <Select
-                ariaLabel={t('topics.fieldReportSort')}
-                value={form.report_sort_by}
-                onChange={(val) => setForm((p) => ({ ...p, report_sort_by: val as ReportSortBy }))}
-                className="mt-1 w-full"
-                options={[
-                  { value: 'recent', label: t('topics.reportSortRecent') },
-                  { value: 'heat', label: t('topics.reportSortHeat') },
-                ]}
-              />
-            </div>
-          </div>
 
-          <div>
-            <label className="block text-xs font-semibold text-slate-700">{t('topics.fieldKeywords')}</label>
-            <div className="mt-1 flex gap-2">
-              <input
-                type="text"
-                value={form.keywordInput}
-                onChange={(e) => setForm((p) => ({ ...p, keywordInput: e.target.value }))}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') {
-                    e.preventDefault()
-                    addKeywordChip()
-                  }
-                }}
-                placeholder={t('topics.keywordPlaceholder')}
-                className="min-w-0 flex-1 rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-[#FF2442] focus:outline-none"
-              />
-              <button
-                type="button"
-                onClick={addKeywordChip}
-                className="shrink-0 whitespace-nowrap rounded-lg border border-slate-300 bg-slate-50 px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100"
-              >
-                {t('topics.addKeyword')}
-              </button>
-            </div>
-            {form.keywords.length > 0 && (
-              <div className="mt-2 flex flex-wrap gap-1.5">
-                {form.keywords.map((kw) => (
-                  <span
-                    key={kw}
-                    className="inline-flex items-center gap-1 rounded-full bg-[#FFF1F2] px-2.5 py-1 text-xs font-medium text-[#BE123C]"
-                  >
-                    {kw}
-                    <button
-                      type="button"
-                      onClick={() => removeKeyword(kw)}
-                      className="rounded-full p-0.5 hover:bg-[#FFE4E6]"
-                      aria-label={`${t('common.delete')} ${kw}`}
+            <div>
+              <label className="block text-xs font-semibold text-slate-700">{t('topics.fieldKeywords')}</label>
+              <div className="mt-1 flex gap-2">
+                <input
+                  type="text"
+                  value={form.keywordInput}
+                  onChange={(e) => setForm((p) => ({ ...p, keywordInput: e.target.value }))}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault()
+                      addKeywordChip()
+                    }
+                  }}
+                  placeholder={t('topics.keywordPlaceholder')}
+                  className="min-w-0 flex-1 rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-[#FF2442] focus:outline-none"
+                />
+                <button
+                  type="button"
+                  onClick={addKeywordChip}
+                  className="shrink-0 whitespace-nowrap rounded-lg border border-slate-300 bg-slate-50 px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100"
+                >
+                  {t('topics.addKeyword')}
+                </button>
+              </div>
+              {form.keywords.length > 0 && (
+                <div className="mt-2 flex flex-wrap gap-1.5">
+                  {form.keywords.map((kw) => (
+                    <span
+                      key={kw}
+                      className="inline-flex items-center gap-1 rounded-full bg-[#FFF1F2] px-2.5 py-1 text-xs font-medium text-[#BE123C]"
                     >
-                      <X className="h-3 w-3" />
+                      {kw}
+                      <button
+                        type="button"
+                        onClick={() => removeKeyword(kw)}
+                        className="rounded-full p-0.5 hover:bg-[#FFE4E6]"
+                        aria-label={`${t('common.delete')} ${kw}`}
+                      >
+                        <X className="h-3 w-3" />
+                      </button>
+                    </span>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+
+          {/* Group 2: Retrieval Strategy */}
+          <div className="space-y-4 border-t border-slate-100 pt-4">
+            <h3 className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+              {t('topics.groupCrawl')}
+            </h3>
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+              <div>
+                <label className="block text-xs font-semibold text-slate-700">{t('topics.fieldMode')}</label>
+                <Select
+                  ariaLabel={t('topics.fieldMode')}
+                  value={form.connector_mode}
+                  onChange={(val) =>
+                    setForm((p) => ({ ...p, connector_mode: val as ConnectorMode }))
+                  }
+                  className="mt-1 w-full"
+                  options={[
+                    { value: 'live_api', label: t('topics.modeLive') },
+                    { value: 'fixture', label: t('topics.modeFixture') },
+                    { value: 'rss_stub', label: t('topics.modeRss') },
+                  ]}
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-700">{t('topics.fieldMaxNotes')}</label>
+                <input
+                  type="number"
+                  min={1}
+                  max={100}
+                  value={form.max_notes_per_run}
+                  onChange={(e) =>
+                    setForm((p) => ({ ...p, max_notes_per_run: Number(e.target.value) }))
+                  }
+                  className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm tabular-nums focus:border-[#FF2442] focus:outline-none"
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 items-start gap-4 sm:grid-cols-2">
+              <div>
+                <label className="block text-xs font-semibold text-slate-700">
+                  {t('topics.fieldSearchSort')}
+                </label>
+                <Select
+                  ariaLabel={t('topics.fieldSearchSort')}
+                  value={form.search_sort}
+                  onChange={(val) => setForm((p) => ({ ...p, search_sort: val as SearchSort }))}
+                  className="mt-1 w-full"
+                  options={[
+                    { value: 'time_descending', label: t('topics.sortTimeDesc') },
+                    { value: 'general', label: t('topics.sortGeneral') },
+                    { value: 'popularity_descending', label: t('topics.sortPopularityDesc') },
+                  ]}
+                />
+              </div>
+              <div>
+                <label className="block whitespace-nowrap text-xs font-semibold text-slate-700">
+                  {t('topics.fieldMaxAgeDays')}
+                </label>
+                <input
+                  type="number"
+                  min={1}
+                  max={365}
+                  placeholder={t('topics.maxAgePlaceholder')}
+                  value={form.max_note_age_days}
+                  onChange={(e) => setForm((p) => ({ ...p, max_note_age_days: e.target.value }))}
+                  className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm tabular-nums focus:border-[#FF2442] focus:outline-none"
+                />
+                <div className="mt-1.5 flex flex-wrap gap-1">
+                  {[
+                    { label: t('topics.maxAgeUnlimited'), val: '' },
+                    { label: t('topics.maxAgeDaysSuffix', { days: 1 }), val: '1' },
+                    { label: t('topics.maxAgeDaysSuffix', { days: 3 }), val: '3' },
+                    { label: t('topics.maxAgeDaysSuffix', { days: 7 }), val: '7' },
+                  ].map((opt) => (
+                    <button
+                      key={opt.label}
+                      type="button"
+                      onClick={() => setForm((p) => ({ ...p, max_note_age_days: opt.val }))}
+                      className={`rounded px-2 py-0.5 text-[11px] font-medium ${
+                        form.max_note_age_days === opt.val
+                          ? 'bg-[#0F172A] text-white'
+                          : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                      }`}
+                    >
+                      {opt.label}
                     </button>
-                  </span>
-                ))}
-              </div>
-            )}
-          </div>
-
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-            <div>
-              <label className="block text-xs font-semibold text-slate-700">{t('topics.fieldMode')}</label>
-              <Select
-                ariaLabel={t('topics.fieldMode')}
-                value={form.connector_mode}
-                onChange={(val) =>
-                  setForm((p) => ({ ...p, connector_mode: val as ConnectorMode }))
-                }
-                className="mt-1 w-full"
-                options={[
-                  { value: 'live_api', label: t('topics.modeLive') },
-                  { value: 'fixture', label: t('topics.modeFixture') },
-                  { value: 'rss_stub', label: t('topics.modeRss') },
-                ]}
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-semibold text-slate-700">{t('topics.fieldMaxNotes')}</label>
-              <input
-                type="number"
-                min={1}
-                max={100}
-                value={form.max_notes_per_run}
-                onChange={(e) =>
-                  setForm((p) => ({ ...p, max_notes_per_run: Number(e.target.value) }))
-                }
-                className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm tabular-nums focus:border-[#FF2442] focus:outline-none"
-              />
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-            <div>
-              <label className="block text-xs font-semibold text-slate-700">
-                {t('topics.fieldSearchSort')}
-              </label>
-              <Select
-                ariaLabel={t('topics.fieldSearchSort')}
-                value={form.search_sort}
-                onChange={(val) => setForm((p) => ({ ...p, search_sort: val as SearchSort }))}
-                className="mt-1 w-full"
-                options={[
-                  { value: 'time_descending', label: t('topics.sortTimeDesc') },
-                  { value: 'general', label: t('topics.sortGeneral') },
-                  { value: 'popularity_descending', label: t('topics.sortPopularityDesc') },
-                ]}
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-semibold text-slate-700">
-                {t('topics.fieldMaxAgeDays')}
-              </label>
-              <input
-                type="number"
-                min={1}
-                max={365}
-                placeholder={t('topics.maxAgeUnlimited')}
-                value={form.max_note_age_days}
-                onChange={(e) => setForm((p) => ({ ...p, max_note_age_days: e.target.value }))}
-                className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm tabular-nums focus:border-[#FF2442] focus:outline-none"
-              />
-              <div className="mt-1.5 flex flex-wrap gap-1">
-                {[
-                  { label: t('topics.maxAgeUnlimited'), val: '' },
-                  { label: t('topics.maxAgeDaysSuffix', { days: 1 }), val: '1' },
-                  { label: t('topics.maxAgeDaysSuffix', { days: 3 }), val: '3' },
-                  { label: t('topics.maxAgeDaysSuffix', { days: 7 }), val: '7' },
-                ].map((opt) => (
-                  <button
-                    key={opt.label}
-                    type="button"
-                    onClick={() => setForm((p) => ({ ...p, max_note_age_days: opt.val }))}
-                    className={`rounded px-1.5 py-0.5 text-[10px] font-medium ${
-                      form.max_note_age_days === opt.val
-                        ? 'bg-[#0F172A] text-white'
-                        : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
-                    }`}
-                  >
-                    {opt.label}
-                  </button>
-                ))}
+                  ))}
+                </div>
               </div>
             </div>
+          </div>
+
+          {/* Group 3: Analysis & Prompt */}
+          <div className="space-y-4 border-t border-slate-100 pt-4">
+            <h3 className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+              {t('topics.groupAnalysis')}
+            </h3>
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+              <div>
+                <label className="block text-xs font-semibold text-slate-700">
+                  {t('topics.fieldReportSort')}
+                </label>
+                <Select
+                  ariaLabel={t('topics.fieldReportSort')}
+                  value={form.report_sort_by}
+                  onChange={(val) => setForm((p) => ({ ...p, report_sort_by: val as ReportSortBy }))}
+                  className="mt-1 w-full"
+                  options={[
+                    { value: 'recent', label: t('topics.reportSortRecent') },
+                    { value: 'heat', label: t('topics.reportSortHeat') },
+                  ]}
+                />
+              </div>
+            </div>
+
             <div>
               <label className="block text-xs font-semibold text-slate-700">
-                {t('topics.fieldReportSort')}
+                {t('topics.fieldCustomPrompt')}
               </label>
-              <Select
-                ariaLabel={t('topics.fieldReportSort')}
-                value={form.report_sort_by}
-                onChange={(val) => setForm((p) => ({ ...p, report_sort_by: val as ReportSortBy }))}
-                className="mt-1 w-full"
-                options={[
-                  { value: 'recent', label: t('topics.reportSortRecent') },
-                  { value: 'heat', label: t('topics.reportSortHeat') },
-                ]}
+              <textarea
+                rows={3}
+                value={form.custom_prompt}
+                onChange={(e) => setForm((p) => ({ ...p, custom_prompt: e.target.value }))}
+                placeholder={t('topics.fieldCustomPromptPlaceholder')}
+                className="mt-1 w-full rounded-lg border border-slate-300 p-2.5 text-xs focus:border-[#FF2442] focus:outline-none"
               />
+              <p className="mt-1 text-[11px] text-slate-500">{t('topics.fieldCustomPromptHint')}</p>
             </div>
           </div>
 
-          <div>
-            <label className="block text-xs font-semibold text-slate-700">
-              {t('topics.fieldCustomPrompt')}
-            </label>
-            <textarea
-              rows={3}
-              value={form.custom_prompt}
-              onChange={(e) => setForm((p) => ({ ...p, custom_prompt: e.target.value }))}
-              placeholder={t('topics.fieldCustomPromptPlaceholder')}
-              className="mt-1 w-full rounded-lg border border-slate-300 p-2.5 text-xs focus:border-[#FF2442] focus:outline-none"
-            />
-            <p className="mt-1 text-[11px] text-slate-500">{t('topics.fieldCustomPromptHint')}</p>
-          </div>
-
-          <div>
+          {/* Group 4: Status */}
+          <div className="border-t border-slate-100 pt-4">
             <label className="flex items-center gap-2 text-xs font-medium text-slate-700">
               <input
                 type="checkbox"
@@ -757,7 +708,6 @@ export function TopicsPage() {
             ? t('topics.historyTitle', { name: historyTopic.name })
             : t('topics.history')
         }
-        subtitle={t('topics.historySubtitle')}
       >
         {runsLoading ? (
           <div className="space-y-3">
