@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 import re
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any, Literal
 from urllib.parse import quote
+from zoneinfo import ZoneInfo
 
 import httpx
 from xhshow import SessionManager, Xhshow
@@ -23,6 +24,8 @@ from app.connectors.base import (
 from app.services.curl_parser import parse_cookie_dict, sanitize_headers
 
 EDITH_BASE_URL = "https://edith.xiaohongshu.com"
+ALLOWED_SEARCH_SORTS = frozenset({"general", "time_descending", "popularity_descending"})
+_SHANGHAI_TZ = ZoneInfo("Asia/Shanghai")
 DEFAULT_USER_AGENT = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
     "AppleWebKit/537.36 (KHTML, like Gecko) "
@@ -73,6 +76,93 @@ def _parse_epoch_dt(value: Any) -> datetime | None:
     if num > 1e12:
         num /= 1000.0
     return datetime.fromtimestamp(num, tz=UTC)
+
+
+def _parse_publish_time_text(text: Any, now: datetime | None = None) -> datetime | None:
+    """Parse Xiaohongshu relative/short Chinese publish_time labels into UTC datetimes."""
+    raw = str(text or "").strip()
+    if not raw:
+        return None
+    cleaned = re.sub(r"^(?:编辑于|发布于)\s*", "", raw).strip()
+    if not cleaned:
+        return None
+
+    ref_utc = now.astimezone(UTC) if now and now.tzinfo else (now.replace(tzinfo=UTC) if now else datetime.now(UTC))
+    ref_local = ref_utc.astimezone(_SHANGHAI_TZ)
+
+    if cleaned == "刚刚":
+        return ref_utc
+
+    m = re.match(r"^(\d+)\s*分钟前$", cleaned)
+    if m:
+        return ref_utc - timedelta(minutes=int(m.group(1)))
+
+    m = re.match(r"^(\d+)\s*小时前$", cleaned)
+    if m:
+        return ref_utc - timedelta(hours=int(m.group(1)))
+
+    m = re.match(r"^(\d+)\s*天前$", cleaned)
+    if m:
+        return ref_utc - timedelta(days=int(m.group(1)))
+
+    m = re.match(r"^(今天|昨天)\s+(\d{1,2}):(\d{2})$", cleaned)
+    if m:
+        day_offset = 0 if m.group(1) == "今天" else 1
+        target_date = (ref_local - timedelta(days=day_offset)).date()
+        dt_local = datetime(
+            target_date.year,
+            target_date.month,
+            target_date.day,
+            int(m.group(2)),
+            int(m.group(3)),
+            tzinfo=_SHANGHAI_TZ,
+        )
+        return dt_local.astimezone(UTC)
+
+    if cleaned == "昨天":
+        target_date = (ref_local - timedelta(days=1)).date()
+        return datetime(
+            target_date.year, target_date.month, target_date.day, 12, 0, tzinfo=_SHANGHAI_TZ
+        ).astimezone(UTC)
+
+    m = re.match(r"^(\d{4})-(\d{1,2})-(\d{1,2})$", cleaned)
+    if m:
+        try:
+            dt_local = datetime(
+                int(m.group(1)), int(m.group(2)), int(m.group(3)), 12, 0, tzinfo=_SHANGHAI_TZ
+            )
+            return dt_local.astimezone(UTC)
+        except ValueError:
+            return None
+
+    m = re.match(r"^(\d{1,2})-(\d{1,2})$", cleaned)
+    if m:
+        month, day = int(m.group(1)), int(m.group(2))
+        year = ref_local.year
+        try:
+            dt_local = datetime(year, month, day, 12, 0, tzinfo=_SHANGHAI_TZ)
+        except ValueError:
+            return None
+        if dt_local > ref_local + timedelta(days=1):
+            try:
+                dt_local = datetime(year - 1, month, day, 12, 0, tzinfo=_SHANGHAI_TZ)
+            except ValueError:
+                return None
+        return dt_local.astimezone(UTC)
+
+    return None
+
+
+def _extract_card_publish_time(card: dict[str, Any]) -> datetime | None:
+    dt = _parse_epoch_dt(card.get("time"))
+    if dt is not None:
+        return dt
+    for tag in card.get("corner_tag_info") or []:
+        if isinstance(tag, dict) and tag.get("type") == "publish_time":
+            parsed = _parse_publish_time_text(tag.get("text"))
+            if parsed is not None:
+                return parsed
+    return None
 
 
 def _extract_tags(card: dict[str, Any]) -> list[str]:
@@ -367,7 +457,7 @@ class XiaohongshuConnector(PlatformConnector):
             xsec_token=str(xsec_token) if xsec_token else None,
             cover_url=str(cover_url) if cover_url else None,
             tags=_extract_tags(card),
-            published_at=_parse_epoch_dt(card.get("time")),
+            published_at=_extract_card_publish_time(card),
             likes=_parse_count(interact.get("liked_count")),
             collects=_parse_count(interact.get("collected_count")),
             comments=_parse_count(interact.get("comment_count")),
@@ -381,15 +471,18 @@ class XiaohongshuConnector(PlatformConnector):
         keyword: str,
         limit: int,
         credential: CredentialContext,
+        *,
+        sort: str = "general",
     ) -> list[NormalizedNote]:
         self._validate_cookie(credential)
         page_size = min(max(limit, 1), 20)
+        normalized_sort = sort if sort in ALLOWED_SEARCH_SORTS else "general"
         payload = {
             "keyword": keyword,
             "page": 1,
             "page_size": page_size,
             "search_id": self._signer.get_search_id(),
-            "sort": "general",
+            "sort": normalized_sort,
             "note_type": 0,
             "ext_flags": [],
             "geo": "",
@@ -466,7 +559,7 @@ class XiaohongshuConnector(PlatformConnector):
             xsec_token=xsec_token,
             cover_url=str(cover_url) if cover_url else None,
             tags=_extract_tags(card),
-            published_at=_parse_epoch_dt(card.get("time")),
+            published_at=_extract_card_publish_time(card),
             likes=_parse_count(interact.get("liked_count")),
             collects=_parse_count(interact.get("collected_count")),
             comments=_parse_count(interact.get("comment_count")),
@@ -519,7 +612,7 @@ class XiaohongshuConnector(PlatformConnector):
             note_url=build_xhs_note_url(note_id, xsec_token),
             xsec_token=xsec_token,
             tags=_extract_tags(card),
-            published_at=_parse_epoch_dt(card.get("time")),
+            published_at=_extract_card_publish_time(card),
             likes=_parse_count(interact.get("liked_count")),
             collects=_parse_count(interact.get("collected_count")),
             comments=_parse_count(interact.get("comment_count")),

@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react'
-import { useSearchParams } from 'react-router-dom'
+import { Link, useSearchParams } from 'react-router-dom'
 import {
+  ArrowLeftRight,
   CalendarClock,
   Clock,
   FileBarChart2,
@@ -197,6 +198,13 @@ export function SchedulesPage() {
           <p className="mt-1 text-sm text-slate-500">{t('schedules.subtitle')}</p>
         </div>
         <div className="flex flex-wrap items-center gap-2.5">
+          <Link
+            to="/settings?tab=backup"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 shadow-sm hover:bg-slate-50"
+          >
+            <ArrowLeftRight className="h-3.5 w-3.5" />
+            {t('topics.importExport')}
+          </Link>
           <button
             type="button"
             onClick={() => void loadAll()}

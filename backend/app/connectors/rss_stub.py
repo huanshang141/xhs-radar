@@ -31,6 +31,8 @@ class RssStubConnector(PlatformConnector):
         keyword: str,
         limit: int,
         credential: CredentialContext,
+        *,
+        sort: str = "general",
     ) -> list[NormalizedNote]:
         now = datetime.now(UTC)
         items: list[NormalizedNote] = []

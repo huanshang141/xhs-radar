@@ -13,12 +13,24 @@ from app.models.entities import Note, Topic
 from app.models.schemas import (
     AppSettingsOut,
     AppSettingsUpdate,
+    ConfigBundle,
+    ConfigImportRequest,
+    ConfigImportResultOut,
     DeleteResponse,
+    OptionalQueryStr,
     PromptPreviewRequest,
     PromptPreviewResponse,
     PromptSettingsOut,
     PromptSettingsUpdate,
     PromptVersionOut,
+    RiskControlSettingsOut,
+    RiskControlSettingsUpdate,
+)
+from app.services.config_io import (
+    build_starter_deal_hunter_bundle,
+    export_config_bundle,
+    import_config_bundle,
+    parse_sections_param,
 )
 from app.services.prompts import (
     SUPPORTED_LOCALES,
@@ -32,6 +44,12 @@ from app.services.prompts import (
     set_app_locale,
 )
 from app.services.reporting import select_report_candidates
+from app.services.risk_control import (
+    clear_cooldown,
+    get_risk_control_settings,
+    save_risk_control_settings,
+)
+from app.services.scheduler import scheduler_service
 
 router = APIRouter(prefix="/settings", tags=["settings"])
 
@@ -215,3 +233,66 @@ async def preview_prompts(
         sample_note_count=len(notes),
         used_real_notes=used_real_notes,
     )
+
+
+@router.get("/risk-control", response_model=RiskControlSettingsOut)
+async def read_risk_control_settings(
+    session: AsyncSession = Depends(get_db),
+) -> RiskControlSettingsOut:
+    data = await get_risk_control_settings(session)
+    return RiskControlSettingsOut(**data)
+
+
+@router.put("/risk-control", response_model=RiskControlSettingsOut)
+async def update_risk_control_settings(
+    payload: RiskControlSettingsUpdate,
+    session: AsyncSession = Depends(get_db),
+) -> RiskControlSettingsOut:
+    data = await save_risk_control_settings(session, payload.model_dump())
+    await scheduler_service.resync_crawl_schedule_jobs(session)
+    return RiskControlSettingsOut(**data)
+
+
+@router.post("/risk-control/clear-cooldown", response_model=RiskControlSettingsOut)
+async def reset_risk_control_cooldown(
+    session: AsyncSession = Depends(get_db),
+) -> RiskControlSettingsOut:
+    data = await clear_cooldown(session)
+    return RiskControlSettingsOut(**data)
+
+
+@router.get("/export", response_model=ConfigBundle)
+async def export_configuration(
+    sections: OptionalQueryStr = None,
+    session: AsyncSession = Depends(get_db),
+) -> ConfigBundle:
+    try:
+        parsed_sections = parse_sections_param(sections)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    data = await export_config_bundle(session, sections=parsed_sections)
+    return ConfigBundle(**data)
+
+
+@router.get("/export/starter", response_model=ConfigBundle)
+async def export_starter_configuration() -> ConfigBundle:
+    data = build_starter_deal_hunter_bundle()
+    return ConfigBundle(**data)
+
+
+@router.post("/import", response_model=ConfigImportResultOut)
+async def import_configuration(
+    payload: ConfigImportRequest,
+    session: AsyncSession = Depends(get_db),
+) -> ConfigImportResultOut:
+    try:
+        result = await import_config_bundle(
+            session,
+            payload.bundle,
+            conflict_strategy=payload.conflict_strategy,
+            sections=payload.sections,
+            dry_run=payload.dry_run,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return ConfigImportResultOut(**result)

@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import {
+  ArrowLeftRight,
   CalendarClock,
   History,
   Pencil,
@@ -20,7 +21,14 @@ import { Select } from '../components/Select'
 import { StatusBadge } from '../components/StatusBadge'
 import { useToast } from '../components/ToastContext'
 import { useI18n } from '../i18n/I18nContext'
-import type { ConnectorMode, CrawlRunOut, TopicCreate, TopicOut } from '../types/api'
+import type {
+  ConnectorMode,
+  CrawlRunOut,
+  ReportSortBy,
+  SearchSort,
+  TopicCreate,
+  TopicOut,
+} from '../types/api'
 import { formatDateTime, formatNumber } from '../utils/format'
 
 interface TopicFormState {
@@ -30,6 +38,9 @@ interface TopicFormState {
   keywordInput: string
   connector_mode: ConnectorMode
   max_notes_per_run: number
+  search_sort: SearchSort
+  max_note_age_days: string
+  report_sort_by: ReportSortBy
   custom_prompt: string
   enabled: boolean
 }
@@ -41,6 +52,9 @@ const DEFAULT_FORM: TopicFormState = {
   keywordInput: '',
   connector_mode: 'fixture',
   max_notes_per_run: 20,
+  search_sort: 'time_descending',
+  max_note_age_days: '',
+  report_sort_by: 'recent',
   custom_prompt: '',
   enabled: true,
 }
@@ -94,6 +108,12 @@ export function TopicsPage() {
       keywordInput: '',
       connector_mode: (topic.connector_mode as ConnectorMode) || 'fixture',
       max_notes_per_run: topic.max_notes_per_run,
+      search_sort: (topic.search_sort as SearchSort) || 'general',
+      max_note_age_days:
+        topic.max_note_age_days !== null && topic.max_note_age_days !== undefined
+          ? String(topic.max_note_age_days)
+          : '',
+      report_sort_by: (topic.report_sort_by as ReportSortBy) || 'heat',
       custom_prompt: topic.custom_prompt ?? '',
       enabled: topic.enabled,
     })
@@ -137,6 +157,9 @@ export function TopicsPage() {
       keywords,
       connector_mode: form.connector_mode,
       max_notes_per_run: Number(form.max_notes_per_run) || 20,
+      search_sort: form.search_sort,
+      max_note_age_days: form.max_note_age_days.trim() ? Number(form.max_note_age_days) : null,
+      report_sort_by: form.report_sort_by,
       custom_prompt: form.custom_prompt.trim() || null,
       enabled: form.enabled,
       ...(editingTopic
@@ -228,6 +251,13 @@ export function TopicsPage() {
           <p className="mt-1 text-sm text-slate-500">{t('topics.subtitle')}</p>
         </div>
         <div className="flex flex-wrap items-center gap-2.5">
+          <Link
+            to="/settings?tab=backup"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 shadow-sm hover:bg-slate-50"
+          >
+            <ArrowLeftRight className="h-3.5 w-3.5" />
+            {t('topics.importExport')}
+          </Link>
           <button
             type="button"
             onClick={() => void loadTopics()}
@@ -289,6 +319,21 @@ export function TopicsPage() {
                       <h2 className="break-words text-base font-semibold text-slate-900">{topic.name}</h2>
                       <StatusBadge status={topic.connector_mode} />
                       <StatusBadge status={topic.enabled} />
+                      {topic.search_sort === 'time_descending' && (
+                        <span className="inline-flex items-center rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[11px] font-medium text-emerald-700">
+                          {t('topics.badgeSortRecent')}
+                        </span>
+                      )}
+                      {topic.search_sort === 'popularity_descending' && (
+                        <span className="inline-flex items-center rounded-full border border-amber-200 bg-amber-50 px-2 py-0.5 text-[11px] font-medium text-amber-700">
+                          {t('topics.badgeSortHot')}
+                        </span>
+                      )}
+                      {topic.max_note_age_days && (
+                        <span className="inline-flex items-center rounded-full border border-sky-200 bg-sky-50 px-2 py-0.5 text-[11px] font-medium text-sky-700">
+                          {t('topics.badgeMaxAge', { days: topic.max_note_age_days })}
+                        </span>
+                      )}
                       {topic.custom_prompt && (
                         <span className="inline-flex items-center gap-1 rounded-full border border-violet-200 bg-violet-50 px-2 py-0.5 text-[11px] font-medium text-violet-700">
                           <Sparkles className="h-3 w-3" />
@@ -437,6 +482,75 @@ export function TopicsPage() {
             </div>
           </div>
 
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+            <div>
+              <label className="block text-xs font-semibold text-slate-700">
+                {t('topics.fieldSearchSort')}
+              </label>
+              <Select
+                ariaLabel={t('topics.fieldSearchSort')}
+                value={form.search_sort}
+                onChange={(val) => setForm((p) => ({ ...p, search_sort: val as SearchSort }))}
+                className="mt-1 w-full"
+                options={[
+                  { value: 'time_descending', label: t('topics.sortTimeDesc') },
+                  { value: 'general', label: t('topics.sortGeneral') },
+                  { value: 'popularity_descending', label: t('topics.sortPopularityDesc') },
+                ]}
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-slate-700">
+                {t('topics.fieldMaxAgeDays')}
+              </label>
+              <input
+                type="number"
+                min={1}
+                max={365}
+                placeholder={t('topics.maxAgeUnlimited')}
+                value={form.max_note_age_days}
+                onChange={(e) => setForm((p) => ({ ...p, max_note_age_days: e.target.value }))}
+                className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm tabular-nums focus:border-[#FF2442] focus:outline-none"
+              />
+              <div className="mt-1.5 flex flex-wrap gap-1">
+                {[
+                  { label: t('topics.maxAgeUnlimited'), val: '' },
+                  { label: t('topics.maxAgeDaysSuffix', { days: 1 }), val: '1' },
+                  { label: t('topics.maxAgeDaysSuffix', { days: 3 }), val: '3' },
+                  { label: t('topics.maxAgeDaysSuffix', { days: 7 }), val: '7' },
+                ].map((opt) => (
+                  <button
+                    key={opt.label}
+                    type="button"
+                    onClick={() => setForm((p) => ({ ...p, max_note_age_days: opt.val }))}
+                    className={`rounded px-1.5 py-0.5 text-[10px] font-medium ${
+                      form.max_note_age_days === opt.val
+                        ? 'bg-[#0F172A] text-white'
+                        : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-slate-700">
+                {t('topics.fieldReportSort')}
+              </label>
+              <Select
+                ariaLabel={t('topics.fieldReportSort')}
+                value={form.report_sort_by}
+                onChange={(val) => setForm((p) => ({ ...p, report_sort_by: val as ReportSortBy }))}
+                className="mt-1 w-full"
+                options={[
+                  { value: 'recent', label: t('topics.reportSortRecent') },
+                  { value: 'heat', label: t('topics.reportSortHeat') },
+                ]}
+              />
+            </div>
+          </div>
+
           <div>
             <label className="block text-xs font-semibold text-slate-700">{t('topics.fieldKeywords')}</label>
             <div className="mt-1 flex gap-2">
@@ -511,6 +625,75 @@ export function TopicsPage() {
                   setForm((p) => ({ ...p, max_notes_per_run: Number(e.target.value) }))
                 }
                 className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm tabular-nums focus:border-[#FF2442] focus:outline-none"
+              />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+            <div>
+              <label className="block text-xs font-semibold text-slate-700">
+                {t('topics.fieldSearchSort')}
+              </label>
+              <Select
+                ariaLabel={t('topics.fieldSearchSort')}
+                value={form.search_sort}
+                onChange={(val) => setForm((p) => ({ ...p, search_sort: val as SearchSort }))}
+                className="mt-1 w-full"
+                options={[
+                  { value: 'time_descending', label: t('topics.sortTimeDesc') },
+                  { value: 'general', label: t('topics.sortGeneral') },
+                  { value: 'popularity_descending', label: t('topics.sortPopularityDesc') },
+                ]}
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-slate-700">
+                {t('topics.fieldMaxAgeDays')}
+              </label>
+              <input
+                type="number"
+                min={1}
+                max={365}
+                placeholder={t('topics.maxAgeUnlimited')}
+                value={form.max_note_age_days}
+                onChange={(e) => setForm((p) => ({ ...p, max_note_age_days: e.target.value }))}
+                className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm tabular-nums focus:border-[#FF2442] focus:outline-none"
+              />
+              <div className="mt-1.5 flex flex-wrap gap-1">
+                {[
+                  { label: t('topics.maxAgeUnlimited'), val: '' },
+                  { label: t('topics.maxAgeDaysSuffix', { days: 1 }), val: '1' },
+                  { label: t('topics.maxAgeDaysSuffix', { days: 3 }), val: '3' },
+                  { label: t('topics.maxAgeDaysSuffix', { days: 7 }), val: '7' },
+                ].map((opt) => (
+                  <button
+                    key={opt.label}
+                    type="button"
+                    onClick={() => setForm((p) => ({ ...p, max_note_age_days: opt.val }))}
+                    className={`rounded px-1.5 py-0.5 text-[10px] font-medium ${
+                      form.max_note_age_days === opt.val
+                        ? 'bg-[#0F172A] text-white'
+                        : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-slate-700">
+                {t('topics.fieldReportSort')}
+              </label>
+              <Select
+                ariaLabel={t('topics.fieldReportSort')}
+                value={form.report_sort_by}
+                onChange={(val) => setForm((p) => ({ ...p, report_sort_by: val as ReportSortBy }))}
+                className="mt-1 w-full"
+                options={[
+                  { value: 'recent', label: t('topics.reportSortRecent') },
+                  { value: 'heat', label: t('topics.reportSortHeat') },
+                ]}
               />
             </div>
           </div>

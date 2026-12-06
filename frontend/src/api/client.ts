@@ -7,6 +7,10 @@ import type {
   ChannelOut,
   ChannelTestResponse,
   ChannelUpdate,
+  ConfigBundle,
+  ConfigImportRequest,
+  ConfigImportResultOut,
+  ConfigSectionName,
   CrawlRunOut,
   CredentialCreate,
   CredentialUpdate,
@@ -37,6 +41,8 @@ import type {
   ReportGenerateRequest,
   ReportOut,
   ReportTaskOut,
+  RiskControlSettingsOut,
+  RiskControlSettingsPayload,
   ScheduleJobCreate,
   ScheduleJobOut,
   ScheduleJobUpdate,
@@ -307,6 +313,30 @@ export const api = {
     request<ScheduleRunResponse>(`/api/v1/schedules/${jobId}/run`, { method: 'POST' }),
   previewCron: (body: CronPreviewRequest) =>
     request<CronPreviewResponse>('/api/v1/schedules/preview-cron', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+
+  // Crawl Risk Control & Cooldown
+  getRiskControlSettings: () => request<RiskControlSettingsOut>('/api/v1/settings/risk-control'),
+  updateRiskControlSettings: (body: RiskControlSettingsPayload) =>
+    request<RiskControlSettingsOut>('/api/v1/settings/risk-control', {
+      method: 'PUT',
+      body: JSON.stringify(body),
+    }),
+  clearRiskControlCooldown: () =>
+    request<RiskControlSettingsOut>('/api/v1/settings/risk-control/clear-cooldown', {
+      method: 'POST',
+    }),
+
+  // Configuration Import / Export
+  exportConfig: (sections?: ConfigSectionName[]) =>
+    request<ConfigBundle>(
+      `/api/v1/settings/export${sections && sections.length > 0 ? buildQuery({ sections: sections.join(',') }) : ''}`,
+    ),
+  exportStarterConfig: () => request<ConfigBundle>('/api/v1/settings/export/starter'),
+  importConfig: (body: ConfigImportRequest) =>
+    request<ConfigImportResultOut>('/api/v1/settings/import', {
       method: 'POST',
       body: JSON.stringify(body),
     }),

@@ -21,12 +21,15 @@ from app.models.entities import ScheduleJob, Topic
 from app.services.crawler import crawl_topic_by_id
 from app.services.cron_utils import compute_cron_next_utc
 from app.services.reporting import NoCandidateNotesError, generate_report
+from app.services.risk_control import get_risk_control_settings
 
 logger = logging.getLogger(__name__)
 
 
 def compute_next_run_time(topic: Topic, now: datetime | None = None) -> datetime | None:
     if not topic.enabled:
+        return None
+    if not topic.schedule_cron and not topic.schedule_interval_minutes:
         return None
     ref = now or datetime.now(UTC)
     if topic.schedule_cron and topic.schedule_cron.strip():
@@ -79,6 +82,9 @@ class SchedulerService:
         self.running = True
 
         async with db_module.AsyncSessionLocal() as session:
+            risk_cfg = await get_risk_control_settings(session)
+            crawl_jitter = int(risk_cfg["schedule_jitter_seconds"]) if risk_cfg["enabled"] else 0
+
             # 1. Sync decoupled ScheduleJob entries first
             sched_jobs = list(
                 (await session.execute(select(ScheduleJob).where(ScheduleJob.enabled.is_(True))))
@@ -87,7 +93,7 @@ class SchedulerService:
             )
             topics_with_jobs = {j.topic_id for j in sched_jobs if j.topic_id is not None}
             for sjob in sched_jobs:
-                sjob.next_run_at = self.sync_schedule_job(sjob)
+                sjob.next_run_at = self.sync_schedule_job(sjob, jitter_seconds=crawl_jitter)
 
             # 2. Legacy compatibility: sync Topic-level schedules only if no ScheduleJob exists for that topic
             stmt = select(Topic).where(Topic.enabled.is_(True))
@@ -118,6 +124,8 @@ class SchedulerService:
     def sync_topic(self, topic: Topic) -> datetime | None:
         self.remove_topic(topic.id)
         if not topic.enabled:
+            return None
+        if not topic.schedule_cron and not topic.schedule_interval_minutes:
             return None
 
         computed_next = compute_next_run_time(topic)
@@ -178,7 +186,12 @@ class SchedulerService:
         if self._scheduler.get_job(sched_id) is not None:
             self._scheduler.remove_job(sched_id)
 
-    def sync_schedule_job(self, job: ScheduleJob) -> datetime | None:
+    def sync_schedule_job(
+        self,
+        job: ScheduleJob,
+        *,
+        jitter_seconds: int | None = None,
+    ) -> datetime | None:
         self.remove_schedule_job(job.id)
         if not job.enabled:
             return None
@@ -203,17 +216,42 @@ class SchedulerService:
             minutes = max(int(job.interval_minutes or 360), 5)
             trigger = IntervalTrigger(minutes=minutes, timezone=tz)
 
+        add_kwargs: dict[str, Any] = {
+            "trigger": trigger,
+            "id": f"schedule_job_{job.id}",
+            "args": [job.id],
+            "replace_existing": True,
+            "coalesce": True,
+            "max_instances": 1,
+        }
+        if job.job_type == "crawl" and jitter_seconds and int(jitter_seconds) > 0:
+            add_kwargs["jitter"] = int(jitter_seconds)
+
         ap_job = self._scheduler.add_job(
             self._run_schedule_job_callback,
-            trigger=trigger,
-            id=f"schedule_job_{job.id}",
-            args=[job.id],
-            replace_existing=True,
-            coalesce=True,
-            max_instances=1,
+            **add_kwargs,
         )
         next_fire = getattr(ap_job, "next_run_time", None)
         return next_fire or computed_next
+
+    async def resync_crawl_schedule_jobs(self, session: AsyncSession) -> None:
+        risk_cfg = await get_risk_control_settings(session)
+        crawl_jitter = int(risk_cfg["schedule_jitter_seconds"]) if risk_cfg["enabled"] else 0
+        jobs = list(
+            (
+                await session.execute(
+                    select(ScheduleJob).where(
+                        ScheduleJob.enabled.is_(True),
+                        ScheduleJob.job_type == "crawl",
+                    )
+                )
+            )
+            .scalars()
+            .all()
+        )
+        for job in jobs:
+            job.next_run_at = self.sync_schedule_job(job, jitter_seconds=crawl_jitter)
+        await session.commit()
 
     async def execute_schedule_job(
         self,

@@ -22,6 +22,7 @@ def _isolate_env(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
     monkeypatch.setenv("ENABLE_SCHEDULER", "false")
     monkeypatch.setenv("SERVE_FRONTEND_DIST", "false")
     monkeypatch.setenv("ALLOW_EXTRACTIVE_FALLBACK", "false")
+    monkeypatch.setenv("CRAWL_ENABLE_PACING", "false")
     reset_settings_cache()
     yield db_file
     reset_settings_cache()

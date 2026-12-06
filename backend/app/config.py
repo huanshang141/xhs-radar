@@ -42,10 +42,11 @@ class Settings(BaseSettings):
 
     ENABLE_SCHEDULER: bool = True
     ALLOW_EXTRACTIVE_FALLBACK: bool = False
+    CRAWL_ENABLE_PACING: bool = True
 
     XHS_SIGN_FORMAT: str = "xys"
     HTTP_TIMEOUT_SECONDS: float = 30.0
-    LLM_TIMEOUT_SECONDS: float = 60.0
+    LLM_TIMEOUT_SECONDS: float = 120.0
 
     # Optional Hy-Memory SDK configuration
     MEMORY_LLM_BASE_URL: str | None = None

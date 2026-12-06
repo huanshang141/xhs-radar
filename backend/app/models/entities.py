@@ -37,6 +37,9 @@ class Topic(Base):
     schedule_cron: Mapped[str | None] = mapped_column(String(64), nullable=True)
     schedule_interval_minutes: Mapped[int | None] = mapped_column(Integer, nullable=True, default=360)
     max_notes_per_run: Mapped[int] = mapped_column(Integer, nullable=False, default=20)
+    search_sort: Mapped[str] = mapped_column(String(32), nullable=False, default="general")
+    max_note_age_days: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    report_sort_by: Mapped[str] = mapped_column(String(24), nullable=False, default="heat")
     report_schedule_cron: Mapped[str | None] = mapped_column(
         String(64), nullable=True, default="0 9 * * *"
     )
@@ -90,6 +93,7 @@ class LLMProvider(Base):
     model: Mapped[str] = mapped_column(String(120), nullable=False)
     temperature: Mapped[float] = mapped_column(Float, nullable=False, default=0.2)
     max_tokens: Mapped[int] = mapped_column(Integer, nullable=False, default=2048)
+    timeout_seconds: Mapped[float] = mapped_column(Float, nullable=False, default=120.0)
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     last_tested_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
     last_test_status: Mapped[str | None] = mapped_column(String(32), nullable=True)

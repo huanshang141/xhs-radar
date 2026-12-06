@@ -35,6 +35,9 @@ def _topic_to_out(topic: Topic, note_count: int = 0, schedule_count: int = 0) ->
         schedule_cron=topic.schedule_cron,
         schedule_interval_minutes=topic.schedule_interval_minutes,
         max_notes_per_run=topic.max_notes_per_run,
+        search_sort=topic.search_sort or "general",
+        max_note_age_days=topic.max_note_age_days,
+        report_sort_by=topic.report_sort_by or "heat",
         report_schedule_cron=topic.report_schedule_cron,
         custom_prompt=topic.custom_prompt,
         enabled=topic.enabled,
@@ -109,6 +112,9 @@ async def create_topic(
         schedule_cron=payload.schedule_cron.strip() if payload.schedule_cron else None,
         schedule_interval_minutes=payload.schedule_interval_minutes,
         max_notes_per_run=payload.max_notes_per_run,
+        search_sort=payload.search_sort,
+        max_note_age_days=payload.max_note_age_days,
+        report_sort_by=payload.report_sort_by,
         report_schedule_cron=(
             payload.report_schedule_cron.strip() if payload.report_schedule_cron else None
         ),
@@ -156,6 +162,12 @@ async def update_topic(
         topic.schedule_interval_minutes = payload.schedule_interval_minutes
     if payload.max_notes_per_run is not None:
         topic.max_notes_per_run = payload.max_notes_per_run
+    if payload.search_sort is not None:
+        topic.search_sort = payload.search_sort
+    if "max_note_age_days" in payload.model_fields_set:
+        topic.max_note_age_days = payload.max_note_age_days
+    if payload.report_sort_by is not None:
+        topic.report_sort_by = payload.report_sort_by
     if "report_schedule_cron" in payload.model_fields_set:
         topic.report_schedule_cron = (
             payload.report_schedule_cron.strip() if payload.report_schedule_cron else None

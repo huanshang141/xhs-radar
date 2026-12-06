@@ -34,6 +34,8 @@ class MockXiaohongshuConnector(PlatformConnector):
         keyword: str,
         limit: int,
         credential: CredentialContext,
+        *,
+        sort: str = "general",
     ) -> list[NormalizedNote]:
         self._call_counter += 1
         now = datetime.now(UTC)
@@ -115,9 +117,13 @@ class MockXiaohongshuConnector(PlatformConnector):
                     comments=inc_comments,
                     shares=inc_shares,
                     matched_keyword=keyword,
-                    raw_payload={"source": "mock_xhs", "invocation": self._call_counter},
+                    raw_payload={"source": "mock_xhs", "invocation": self._call_counter, "sort": sort},
                 )
             )
+        if sort == "time_descending":
+            results.sort(key=lambda n: n.published_at or now, reverse=True)
+        elif sort == "popularity_descending":
+            results.sort(key=lambda n: n.likes, reverse=True)
         return results
 
     async def fetch_note_detail(

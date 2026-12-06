@@ -86,8 +86,8 @@ PROMPT_VARIABLES: list[dict[str, str]] = [
         "name": "notes_list",
         "label_zh": "笔记明细列表",
         "label_en": "Notes List",
-        "description_zh": "格式化后的候选笔记列表（含 note_id、标题、作者、互动数据、热度分、链接与正文摘要）",
-        "description_en": "Formatted candidate notes list with IDs, metrics, links, and excerpts",
+        "description_zh": "格式化后的候选笔记列表（含 note_id、标题、发布时间、作者、互动数据、热度分、链接与正文摘要）",
+        "description_en": "Formatted candidate notes list with IDs, publish time, metrics, links, and excerpts",
     },
 ]
 
@@ -159,6 +159,29 @@ PROMPT_PRESETS: list[dict[str, str]] = [
         ),
         "user_prompt_template": (
             "简报主题：{{topic_name}} | 关键词：{{keywords}} | 近 {{period_days}} 天 | {{note_count}} 篇笔记\n\n"
+            "{{notes_list}}"
+        ),
+    },
+    {
+        "id": "deal_hunter",
+        "name_zh": "时效羊毛与优惠速报",
+        "name_en": "Timely Deals & Promos Radar",
+        "description_zh": "专为港卡、话费充值、银行/支付立减等时效优惠打造，自动过滤陈年老汇总与广告，提炼可实操优惠与门槛。",
+        "description_en": "Built for time-sensitive deals (HK bank cards, top-ups, discounts); filters stale summaries and highlights actionable terms.",
+        "system_prompt": (
+            "你是精明且高度注重时效性的优惠羊毛筛选官。请使用简体中文分析候选笔记，重点参考每篇笔记的「发布时间」与正文细节。\n"
+            "严格过滤以下低价值内容：1) 纯科普教程、长期通用攻略、年度大汇总；2) 明显过期的历史活动；3) 纯引流拉新/中介广告贴。\n"
+            "在 `user_interest_highlights` 中，只精选近期可实操的具体优惠/返现/折扣笔记，并在 `why_relevant` 中按固定结构写清：\n"
+            "【优惠力度】+【银行/平台与参与路径】+【门槛/名额与截止时间（未标明则写“未标明”）】。\n"
+            "如果本期笔记全是老旧汇总或无明确可薅羊毛，请在 `executive_summary` 开头明确说明“本期暂无高价值新羊毛”。\n\n"
+            "请严格输出合法 JSON，包含精确键名：`executive_summary`、`key_insights`、"
+            "`user_interest_highlights`（每项含 `title`、`note_id`、`note_url`、`why_relevant`、`sentiment`、`relevance_score`）、"
+            "`overall_sentiment`、`recommended_actions`。务必原样保留 `note_id` 与 `note_url`。"
+        ),
+        "user_prompt_template": (
+            "羊毛监控主题：{{topic_name}}（关键词：{{keywords}}）\n"
+            "统计窗口：最近 {{period_days}} 天，共 {{note_count}} 篇去重候选笔记\n\n"
+            "请结合发布时间优先筛选最新、可实操的优惠情报：\n"
             "{{notes_list}}"
         ),
     },

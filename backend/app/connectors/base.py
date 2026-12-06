@@ -71,6 +71,8 @@ class PlatformConnector(ABC):
         keyword: str,
         limit: int,
         credential: CredentialContext,
+        *,
+        sort: str = "general",
     ) -> list[NormalizedNote]:
         """Search notes/posts by keyword up to `limit` items."""
 

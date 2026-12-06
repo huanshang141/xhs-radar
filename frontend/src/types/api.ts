@@ -11,6 +11,8 @@ export interface DeleteResponse {
 }
 
 export type ConnectorMode = 'live_api' | 'fixture' | 'rss_stub'
+export type SearchSort = 'general' | 'time_descending' | 'popularity_descending'
+export type ReportSortBy = 'heat' | 'recent'
 export type AuthType = 'cookie' | 'curl' | 'playwright_storage' | 'api_token' | 'qr_login'
 export type CredentialStatus = 'unverified' | 'valid' | 'expired' | 'rate_limited' | 'error'
 export type LLMProviderType = 'openai_compat' | 'anthropic_compat'
@@ -38,6 +40,9 @@ export interface TopicCreate {
   schedule_cron?: string | null
   schedule_interval_minutes?: number | null
   max_notes_per_run?: number
+  search_sort?: SearchSort
+  max_note_age_days?: number | null
+  report_sort_by?: ReportSortBy
   report_schedule_cron?: string | null
   custom_prompt?: string | null
   enabled?: boolean
@@ -54,6 +59,9 @@ export interface TopicOut {
   schedule_cron: string | null
   schedule_interval_minutes: number | null
   max_notes_per_run: number
+  search_sort?: SearchSort | string
+  max_note_age_days?: number | null
+  report_sort_by?: ReportSortBy | string
   report_schedule_cron: string | null
   custom_prompt?: string | null
   enabled: boolean
@@ -137,6 +145,7 @@ export interface LLMProviderCreate {
   model: string
   temperature?: number
   max_tokens?: number
+  timeout_seconds?: number
   is_active?: boolean
 }
 
@@ -148,6 +157,7 @@ export interface LLMProviderUpdate {
   model?: string
   temperature?: number
   max_tokens?: number
+  timeout_seconds?: number
   is_active?: boolean
 }
 
@@ -160,6 +170,7 @@ export interface LLMProviderOut {
   model: string
   temperature: number
   max_tokens: number
+  timeout_seconds?: number
   is_active: boolean
   last_tested_at: string | null
   last_test_status: string | null
@@ -604,4 +615,73 @@ export interface PromptPreviewResponse {
   user_prompt: string
   sample_note_count: number
   used_real_notes: boolean
+}
+
+export interface RiskControlSettingsPayload {
+  enabled: boolean
+  keyword_delay_min_sec: number
+  keyword_delay_max_sec: number
+  detail_delay_min_sec: number
+  detail_delay_max_sec: number
+  max_detail_fetches_per_run: number
+  inter_topic_cooldown_sec: number
+  rate_limit_cooldown_minutes: number
+  schedule_jitter_seconds: number
+  skip_existing_detail_fetch: boolean
+}
+
+export interface RiskControlPresetOut {
+  id: string
+  name_zh: string
+  name_en: string
+  description_zh: string
+  description_en: string
+  settings: RiskControlSettingsPayload
+}
+
+export interface RiskControlSettingsOut extends RiskControlSettingsPayload {
+  cooldown_active: boolean
+  cooldown_until: string | null
+  cooldown_remaining_seconds: number
+  last_trigger_reason: string | null
+  last_trigger_at: string | null
+  presets: RiskControlPresetOut[]
+  updated_at: string | null
+}
+
+export type ConfigSectionName = 'topics' | 'schedules' | 'prompts' | 'risk_control' | 'app_settings'
+
+export interface ConfigBundle {
+  schema_version: number
+  app: string
+  exported_at?: string | null
+  includes_secrets?: boolean
+  sections: ConfigSectionName[]
+  topics: Array<Record<string, unknown>>
+  schedules: Array<Record<string, unknown>>
+  prompts: Array<Record<string, unknown>>
+  risk_control?: RiskControlSettingsPayload | null
+  app_settings?: { locale: AppLocale } | null
+}
+
+export interface ConfigImportRequest {
+  bundle: ConfigBundle
+  conflict_strategy: 'merge_skip' | 'merge_overwrite'
+  sections?: ConfigSectionName[]
+  dry_run?: boolean
+}
+
+export interface ConfigImportSectionCounts {
+  created: number
+  updated: number
+  skipped: number
+}
+
+export interface ConfigImportResultOut {
+  ok: boolean
+  dry_run: boolean
+  conflict_strategy: string
+  applied_sections: ConfigSectionName[]
+  summary: Record<string, ConfigImportSectionCounts>
+  warnings: string[]
 }

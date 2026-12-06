@@ -7,6 +7,8 @@ import base64
 import hashlib
 import hmac
 import json
+import smtplib
+import ssl
 import threading
 import urllib.parse
 from collections.abc import Iterator
@@ -24,7 +26,7 @@ from app.connectors.base import CredentialContext, NormalizedNote, PlatformConne
 from app.connectors.registry import ConnectorRegistry
 from app.models.entities import Note, NotificationChannel, ReportItem, Topic, TopicNote
 from app.notifications.base import NotificationPayload
-from app.notifications.email_smtp import EmailSmtpChannel
+from app.notifications.email_smtp import EmailSmtpChannel, _resolve_smtp_security
 from app.notifications.webhook import WebhookChannel
 from app.services.crawler import crawl_topic_by_id
 from app.services.reporting import NoCandidateNotesError, generate_report
@@ -274,6 +276,143 @@ async def test_email_smtp_channel_against_local_mock_smtp_server() -> None:
         assert "https://www.xiaohongshu.com/explore/n1" in sent["raw"]
     finally:
         smtp_srv.stop()
+
+
+@pytest.mark.asyncio
+async def test_email_smtp_security_resolution_and_dry_run_preview() -> None:
+    assert _resolve_smtp_security({"port": 465}) == (465, True, False)
+    assert _resolve_smtp_security({"port": 994}) == (994, True, False)
+    assert _resolve_smtp_security({"port": 587, "use_ssl": True}) == (587, True, False)
+    assert _resolve_smtp_security({"port": 465, "use_ssl": False, "use_tls": True}) == (
+        465,
+        False,
+        True,
+    )
+    assert _resolve_smtp_security({"port": 587}) == (587, False, True)
+
+    channel = EmailSmtpChannel()
+    payload = NotificationPayload(
+        report_id=1,
+        title="Dry Run SSL",
+        summary_markdown="Summary",
+        structured_json={},
+        note_links=[],
+        created_at=datetime.now(UTC),
+    )
+    res = await channel.send(
+        payload,
+        {"host": "smtp.163.com", "port": 465, "to_addrs": ["a@example.com"]},
+        dry_run=True,
+    )
+    assert res["ok"] is True
+    assert res["preview"]["port"] == 465
+    assert res["preview"]["use_ssl"] is True
+    assert res["preview"]["use_tls"] is False
+
+
+@pytest.mark.asyncio
+async def test_email_smtp_implicit_ssl_uses_smtp_ssl_with_context(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls: dict[str, Any] = {}
+
+    class FakeSmtpSsl:
+        def __init__(
+            self,
+            host: str,
+            port: int,
+            timeout: float,
+            context: ssl.SSLContext | None = None,
+        ) -> None:
+            calls["init"] = {"host": host, "port": port, "timeout": timeout, "context": context}
+
+        def __enter__(self) -> FakeSmtpSsl:
+            return self
+
+        def __exit__(self, *args: object) -> None:
+            return None
+
+        def ehlo(self) -> tuple[int, bytes]:
+            calls["ehlo"] = calls.get("ehlo", 0) + 1
+            return (250, b"ok")
+
+        def login(self, username: str, password: str) -> None:
+            calls["login"] = (username, password)
+
+        def send_message(self, msg: Any) -> None:
+            calls["subject"] = msg["Subject"]
+
+    monkeypatch.setattr(smtplib, "SMTP_SSL", FakeSmtpSsl)
+    channel = EmailSmtpChannel()
+    payload = NotificationPayload(
+        report_id=9,
+        title="Implicit SSL Brief",
+        summary_markdown="Body",
+        structured_json={},
+        note_links=[],
+        created_at=datetime.now(UTC),
+    )
+    res = await channel.send(
+        payload,
+        {
+            "host": "smtp.163.com",
+            "port": 465,
+            "username": "user@163.com",
+            "password": "auth-code",
+            "from_addr": "user@163.com",
+            "to_addrs": ["dest@example.com"],
+        },
+        dry_run=False,
+    )
+    assert res["ok"] is True
+    assert calls["init"]["host"] == "smtp.163.com"
+    assert calls["init"]["port"] == 465
+    assert isinstance(calls["init"]["context"], ssl.SSLContext)
+    assert calls["ehlo"] == 1
+    assert calls["login"] == ("user@163.com", "auth-code")
+    assert calls["subject"] == "Implicit SSL Brief"
+
+
+@pytest.mark.asyncio
+async def test_email_smtp_diagnostic_hints_on_timeout_errors(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    class DisconnectedSmtp:
+        def __init__(self, **_kwargs: Any) -> None:
+            raise smtplib.SMTPServerDisconnected("Connection unexpectedly closed: timed out")
+
+    monkeypatch.setattr(smtplib, "SMTP", DisconnectedSmtp)
+    channel = EmailSmtpChannel()
+    payload = NotificationPayload(
+        report_id=10,
+        title="Timeout Test",
+        summary_markdown="Body",
+        structured_json={},
+        note_links=[],
+        created_at=datetime.now(UTC),
+    )
+    with pytest.raises(RuntimeError) as exc_info:
+        await channel.send(
+            payload,
+            {"host": "smtp.163.com", "port": 587, "to_addrs": ["dest@example.com"]},
+            dry_run=False,
+        )
+    assert "SSL/TLS" in str(exc_info.value)
+    assert "465" in str(exc_info.value)
+
+    class HandshakeTimeoutSmtpSsl:
+        def __init__(self, **_kwargs: Any) -> None:
+            raise TimeoutError("_ssl.c:983: The handshake operation timed out")
+
+    monkeypatch.setattr(smtplib, "SMTP_SSL", HandshakeTimeoutSmtpSsl)
+    with pytest.raises(RuntimeError) as ssl_exc_info:
+        await channel.send(
+            payload,
+            {"host": "smtp.163.com", "port": 465, "to_addrs": ["dest@example.com"]},
+            dry_run=False,
+        )
+    assert "TLS 握手超时" in str(ssl_exc_info.value)
+    assert "MTU" in str(ssl_exc_info.value)
 
 
 @pytest.mark.asyncio

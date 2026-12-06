@@ -28,6 +28,7 @@ from app.services.cron_utils import (
     preview_cron_runs,
     validate_cron_and_timezone,
 )
+from app.services.risk_control import get_risk_control_settings
 from app.services.scheduler import compute_schedule_next_run, scheduler_service
 from app.services.trends import ensure_utc
 
@@ -169,7 +170,14 @@ async def create_schedule(
     )
     session.add(job)
     await session.flush()
-    job.next_run_at = scheduler_service.sync_schedule_job(job) or compute_schedule_next_run(job)
+    risk_cfg = await get_risk_control_settings(session)
+    crawl_jitter = int(risk_cfg["schedule_jitter_seconds"]) if risk_cfg["enabled"] else 0
+    if job.topic_id is not None:
+        scheduler_service.remove_topic(job.topic_id)
+    job.next_run_at = (
+        scheduler_service.sync_schedule_job(job, jitter_seconds=crawl_jitter)
+        or compute_schedule_next_run(job)
+    )
     await session.commit()
     await session.refresh(job)
     return _job_to_out(job, topic_name)
@@ -226,7 +234,11 @@ async def update_schedule(
         job.interval_minutes = 360
 
     job.updated_at = datetime.now(UTC)
-    job.next_run_at = scheduler_service.sync_schedule_job(job)
+    risk_cfg = await get_risk_control_settings(session)
+    crawl_jitter = int(risk_cfg["schedule_jitter_seconds"]) if risk_cfg["enabled"] else 0
+    if job.topic_id is not None:
+        scheduler_service.remove_topic(job.topic_id)
+    job.next_run_at = scheduler_service.sync_schedule_job(job, jitter_seconds=crawl_jitter)
     await session.commit()
     await session.refresh(job)
 

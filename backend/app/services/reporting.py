@@ -4,9 +4,9 @@ from __future__ import annotations
 
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime, timedelta
-from typing import Any
+from typing import Any, Literal
 
-from sqlalchemy import select
+from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.llm.registry import llm_registry
@@ -37,6 +37,8 @@ async def select_report_candidates(
     topic_id: int | None = None,
     days: int = 7,
     include_already_reported: bool = False,
+    max_note_age_days: int | None = None,
+    sort_by: Literal["heat", "recent"] = "heat",
 ) -> list[Note]:
     now = datetime.now(UTC)
     cutoff = now - timedelta(days=max(days, 1))
@@ -57,7 +59,17 @@ async def select_report_candidates(
         if not include_already_reported:
             stmt = stmt.where(Note.last_reported_at.is_(None))
 
-    stmt = stmt.order_by(Note.latest_heat_score.desc(), Note.last_seen_at.desc())
+    if max_note_age_days is not None and int(max_note_age_days) > 0:
+        age_cutoff = now - timedelta(days=int(max_note_age_days))
+        stmt = stmt.where(or_(Note.published_at.is_(None), Note.published_at >= age_cutoff))
+
+    if sort_by == "recent":
+        stmt = stmt.order_by(
+            func.coalesce(Note.published_at, Note.first_seen_at).desc(),
+            Note.latest_heat_score.desc(),
+        )
+    else:
+        stmt = stmt.order_by(Note.latest_heat_score.desc(), Note.last_seen_at.desc())
     return list((await session.execute(stmt)).scalars().all())
 
 
@@ -186,11 +198,16 @@ async def generate_report(
         topic_name = topic.name
 
     await _emit("loading_notes", 15, "正在筛选候选笔记与计算热度排序...")
+    sort_by: Literal["heat", "recent"] = (
+        "recent" if (topic is not None and topic.report_sort_by == "recent") else "heat"
+    )
     candidates = await select_report_candidates(
         session,
         topic_id=topic_id,
         days=days,
         include_already_reported=include_already_reported,
+        max_note_age_days=topic.max_note_age_days if topic else None,
+        sort_by=sort_by,
     )
     if not candidates:
         raise NoCandidateNotesError(
@@ -222,6 +239,7 @@ async def generate_report(
             model=provider.model,
             temperature=provider.temperature,
             max_tokens=provider.max_tokens,
+            timeout=provider.timeout_seconds,
         )
 
     await _emit(

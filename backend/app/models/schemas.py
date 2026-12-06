@@ -156,6 +156,9 @@ class TopicCreate(APIModel):
     schedule_cron: str | None = None
     schedule_interval_minutes: int | None = Field(default=360, ge=5)
     max_notes_per_run: int = Field(default=20, ge=1, le=100)
+    search_sort: Literal["general", "time_descending", "popularity_descending"] = "general"
+    max_note_age_days: int | None = Field(default=None, ge=1, le=365)
+    report_sort_by: Literal["heat", "recent"] = "heat"
     report_schedule_cron: str | None = "0 9 * * *"
     custom_prompt: str | None = None
     enabled: bool = True
@@ -182,6 +185,9 @@ class TopicUpdate(APIModel):
     schedule_cron: str | None = None
     schedule_interval_minutes: int | None = Field(default=None, ge=5)
     max_notes_per_run: int | None = Field(default=None, ge=1, le=100)
+    search_sort: Literal["general", "time_descending", "popularity_descending"] | None = None
+    max_note_age_days: int | None = Field(default=None, ge=1, le=365)
+    report_sort_by: Literal["heat", "recent"] | None = None
     report_schedule_cron: str | None = None
     custom_prompt: str | None = None
     enabled: bool | None = None
@@ -211,6 +217,9 @@ class TopicOut(APIModel):
     schedule_cron: str | None
     schedule_interval_minutes: int | None
     max_notes_per_run: int
+    search_sort: str = "general"
+    max_note_age_days: int | None = None
+    report_sort_by: str = "heat"
     report_schedule_cron: str | None
     custom_prompt: str | None = None
     enabled: bool
@@ -325,6 +334,7 @@ class LLMProviderCreate(APIModel):
     model: str = Field(min_length=1, max_length=120)
     temperature: float = Field(default=0.2, ge=0.0, le=2.0)
     max_tokens: int = Field(default=2048, ge=64, le=32768)
+    timeout_seconds: float = Field(default=120.0, ge=10.0, le=600.0)
     is_active: bool = False
 
 
@@ -336,6 +346,7 @@ class LLMProviderUpdate(APIModel):
     model: str | None = Field(default=None, min_length=1, max_length=120)
     temperature: float | None = Field(default=None, ge=0.0, le=2.0)
     max_tokens: int | None = Field(default=None, ge=64, le=32768)
+    timeout_seconds: float | None = Field(default=None, ge=10.0, le=600.0)
     is_active: bool | None = None
 
 
@@ -348,6 +359,7 @@ class LLMProviderOut(APIModel):
     model: str
     temperature: float
     max_tokens: int
+    timeout_seconds: float = 120.0
     is_active: bool
     last_tested_at: datetime | None
     last_test_status: str | None
@@ -819,3 +831,128 @@ class CronPreviewResponse(APIModel):
     description_en: str
     next_runs: list[str]
     error: str | None = None
+
+
+# ---------------------------------------------------------------------------
+# Crawl Risk Control & Cooldown
+# ---------------------------------------------------------------------------
+
+
+class RiskControlSettingsPayload(APIModel):
+    enabled: bool = True
+    keyword_delay_min_sec: float = Field(default=8.0, ge=0.0, le=120.0)
+    keyword_delay_max_sec: float = Field(default=15.0, ge=0.0, le=180.0)
+    detail_delay_min_sec: float = Field(default=4.0, ge=0.0, le=120.0)
+    detail_delay_max_sec: float = Field(default=9.0, ge=0.0, le=180.0)
+    max_detail_fetches_per_run: int = Field(default=10, ge=1, le=100)
+    inter_topic_cooldown_sec: float = Field(default=20.0, ge=0.0, le=600.0)
+    rate_limit_cooldown_minutes: int = Field(default=60, ge=5, le=1440)
+    schedule_jitter_seconds: int = Field(default=180, ge=0, le=3600)
+    skip_existing_detail_fetch: bool = True
+
+
+class RiskControlPresetOut(APIModel):
+    id: str
+    name_zh: str
+    name_en: str
+    description_zh: str
+    description_en: str
+    settings: RiskControlSettingsPayload
+
+
+class RiskControlSettingsUpdate(RiskControlSettingsPayload):
+    pass
+
+
+class RiskControlSettingsOut(RiskControlSettingsPayload):
+    cooldown_active: bool = False
+    cooldown_until: datetime | None = None
+    cooldown_remaining_seconds: int = 0
+    last_trigger_reason: str | None = None
+    last_trigger_at: datetime | None = None
+    presets: list[RiskControlPresetOut] = Field(default_factory=list)
+    updated_at: datetime | None = None
+
+
+# ---------------------------------------------------------------------------
+# Configuration Import / Export Bundle (v1)
+# ---------------------------------------------------------------------------
+
+
+ConfigSectionName = Literal["topics", "schedules", "prompts", "risk_control", "app_settings"]
+
+
+class ConfigExportTopic(APIModel):
+    name: str = Field(min_length=1, max_length=120)
+    platform: str = Field(default="xiaohongshu", min_length=1, max_length=40)
+    keywords: list[str] = Field(min_length=1)
+    connector_mode: Literal["live_api", "fixture", "rss_stub"] = "live_api"
+    max_notes_per_run: int = Field(default=20, ge=1, le=100)
+    search_sort: Literal["general", "time_descending", "popularity_descending"] = "general"
+    max_note_age_days: int | None = Field(default=None, ge=1, le=365)
+    report_sort_by: Literal["heat", "recent"] = "heat"
+    custom_prompt: str | None = None
+    enabled: bool = True
+
+
+class ConfigExportSchedule(APIModel):
+    name: str = Field(min_length=1, max_length=120)
+    job_type: Literal["crawl", "report"] = "crawl"
+    topic_name: str | None = None
+    trigger_type: Literal["interval", "cron"] = "cron"
+    interval_minutes: int | None = Field(default=None, ge=5, le=43200)
+    cron_expr: str | None = None
+    timezone: str = Field(default="Asia/Shanghai", min_length=1, max_length=64)
+    max_notes_per_run: int | None = Field(default=None, ge=1, le=100)
+    report_days: int = Field(default=7, ge=1, le=365)
+    include_already_reported: bool = False
+    enabled: bool = True
+
+
+class ConfigExportPrompt(APIModel):
+    name: str = Field(min_length=1, max_length=120)
+    change_note: str | None = Field(default=None, max_length=255)
+    system_prompt: str = Field(min_length=1)
+    user_prompt_template: str = Field(min_length=1)
+    is_active: bool = False
+
+
+class ConfigExportAppSettings(APIModel):
+    locale: Literal["zh-CN", "en-US"] = "zh-CN"
+
+
+class ConfigBundle(APIModel):
+    schema_version: int = 1
+    app: str = "xhs-radar"
+    exported_at: datetime | None = None
+    includes_secrets: bool = False
+    sections: list[ConfigSectionName] = Field(
+        default_factory=lambda: ["topics", "schedules", "prompts", "risk_control", "app_settings"]
+    )
+    topics: list[ConfigExportTopic] = Field(default_factory=list)
+    schedules: list[ConfigExportSchedule] = Field(default_factory=list)
+    prompts: list[ConfigExportPrompt] = Field(default_factory=list)
+    risk_control: RiskControlSettingsPayload | None = None
+    app_settings: ConfigExportAppSettings | None = None
+
+
+class ConfigImportRequest(APIModel):
+    bundle: ConfigBundle
+    conflict_strategy: Literal["merge_skip", "merge_overwrite"] = "merge_skip"
+    sections: list[ConfigSectionName] | None = None
+    dry_run: bool = False
+
+
+class ConfigImportSectionCounts(APIModel):
+    created: int = 0
+    updated: int = 0
+    skipped: int = 0
+
+
+class ConfigImportResultOut(APIModel):
+    ok: bool = True
+    dry_run: bool = False
+    conflict_strategy: str
+    applied_sections: list[ConfigSectionName]
+    summary: dict[str, ConfigImportSectionCounts]
+    warnings: list[str] = Field(default_factory=list)

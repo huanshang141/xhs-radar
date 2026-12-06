@@ -119,6 +119,7 @@ async def get_overview(session: AsyncSession = Depends(get_db)) -> OverviewRespo
             model=llm.model,
             temperature=llm.temperature,
             max_tokens=llm.max_tokens,
+            timeout_seconds=llm.timeout_seconds,
             is_active=llm.is_active,
             last_tested_at=ensure_utc(llm.last_tested_at),
             last_test_status=llm.last_test_status,

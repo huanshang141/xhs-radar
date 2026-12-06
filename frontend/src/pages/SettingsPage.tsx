@@ -1,12 +1,16 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import {
+  AlertTriangle,
+  ArrowLeftRight,
   Bell,
   Bot,
   BrainCircuit,
   Check,
   CheckCircle2,
+  Copy,
   Cpu,
+  Download,
   Eye,
   History,
   KeyRound,
@@ -19,9 +23,11 @@ import {
   RotateCcw,
   Save,
   Send,
+  ShieldAlert,
   ShieldCheck,
   Sparkles,
   Trash2,
+  Upload,
 } from 'lucide-react'
 import { api, getErrorMessage } from '../api/client'
 import { EmptyState } from '../components/EmptyState'
@@ -36,6 +42,9 @@ import type {
   ChannelOut,
   ChannelType,
   ChatMemoryLayer,
+  ConfigBundle,
+  ConfigImportResultOut,
+  ConfigSectionName,
   ExtensionsStatusOut,
   LLMProviderOut,
   LLMProviderType,
@@ -47,13 +56,15 @@ import type {
   PromptPreviewResponse,
   PromptSettingsOut,
   PromptVersionOut,
+  RiskControlSettingsOut,
+  RiskControlSettingsPayload,
   TopicOut,
   WebhookFormat,
   XhsQrSessionOut,
 } from '../types/api'
 import { formatDateTime } from '../utils/format'
 
-type TabId = 'credentials' | 'llm' | 'prompts' | 'channels' | 'extensions'
+type TabId = 'credentials' | 'llm' | 'prompts' | 'channels' | 'risk' | 'backup' | 'extensions'
 
 const TABS: Array<{
   id: TabId
@@ -64,6 +75,8 @@ const TABS: Array<{
   { id: 'llm', labelKey: 'settings.tab.llm', icon: Cpu },
   { id: 'prompts', labelKey: 'settings.tab.prompts', icon: MessageSquareCode },
   { id: 'channels', labelKey: 'settings.tab.channels', icon: Bell },
+  { id: 'risk', labelKey: 'settings.tab.risk', icon: ShieldCheck },
+  { id: 'backup', labelKey: 'settings.tab.backup', icon: ArrowLeftRight },
   { id: 'extensions', labelKey: 'settings.tab.extensions', icon: BrainCircuit },
 ]
 
@@ -132,6 +145,8 @@ export function SettingsPage() {
       {activeTab === 'llm' && <LLMProvidersTab />}
       {activeTab === 'prompts' && <PromptsTab />}
       {activeTab === 'channels' && <ChannelsTab />}
+      {activeTab === 'risk' && <RiskControlTab />}
+      {activeTab === 'backup' && <ConfigBackupTab />}
       {activeTab === 'extensions' && <ExtensionsTab />}
     </div>
   )
@@ -643,7 +658,8 @@ function LLMProvidersTab() {
   const [apiKey, setApiKey] = useState('')
   const [model, setModel] = useState('deepseek-chat')
   const [temperature, setTemperature] = useState(0.2)
-  const [maxTokens, setMaxTokens] = useState(2048)
+  const [maxTokens, setMaxTokens] = useState(4096)
+  const [timeoutSeconds, setTimeoutSeconds] = useState(120)
   const [isActive, setIsActive] = useState(true)
   const [saving, setSaving] = useState(false)
 
@@ -670,7 +686,8 @@ function LLMProvidersTab() {
     setApiKey('')
     setModel('deepseek-chat')
     setTemperature(0.2)
-    setMaxTokens(2048)
+    setMaxTokens(4096)
+    setTimeoutSeconds(120)
     setIsActive(providers.length === 0)
     setModalOpen(true)
   }
@@ -684,6 +701,7 @@ function LLMProvidersTab() {
     setModel(p.model)
     setTemperature(p.temperature)
     setMaxTokens(p.max_tokens)
+    setTimeoutSeconds(p.timeout_seconds ?? 120)
     setIsActive(p.is_active)
     setModalOpen(true)
   }
@@ -705,6 +723,7 @@ function LLMProvidersTab() {
           model: model.trim(),
           temperature: Number(temperature),
           max_tokens: Number(maxTokens),
+          timeout_seconds: Number(timeoutSeconds),
           is_active: isActive,
         })
         pushToast({ title: t('llm.toastUpdated'), message: name, variant: 'success' })
@@ -717,6 +736,7 @@ function LLMProvidersTab() {
           model: model.trim(),
           temperature: Number(temperature),
           max_tokens: Number(maxTokens),
+          timeout_seconds: Number(timeoutSeconds),
           is_active: isActive,
         })
         pushToast({ title: t('llm.toastAdded'), message: name, variant: 'success' })
@@ -828,7 +848,9 @@ function LLMProvidersTab() {
               <div className="mt-3 space-y-1 rounded-lg border border-slate-100 bg-slate-50 p-3 font-mono text-[11px] text-slate-600">
                 <p className="truncate">Base URL: {p.base_url}</p>
                 <p className="break-all">
-                  API Key: {p.api_key_masked} · Temp: {p.temperature} · Max Tokens: {p.max_tokens}
+                  API Key: {p.api_key_masked} · Temp: {p.temperature} · Max Tokens: {p.max_tokens} ·
+                  Timeout: {p.timeout_seconds ?? 120}
+                  {t('llm.timeoutUnit')}
                 </p>
               </div>
 
@@ -949,7 +971,7 @@ function LLMProvidersTab() {
             </div>
           </div>
 
-          <div className="grid grid-cols-2 gap-4">
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
             <div>
               <label className="block text-xs font-semibold text-slate-700">{t('llm.fieldTemp')}</label>
               <input
@@ -970,6 +992,18 @@ function LLMProvidersTab() {
                 max={32768}
                 value={maxTokens}
                 onChange={(e) => setMaxTokens(Number(e.target.value))}
+                className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm tabular-nums"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-slate-700">{t('llm.fieldTimeout')}</label>
+              <input
+                type="number"
+                min={10}
+                max={600}
+                step={10}
+                value={timeoutSeconds}
+                onChange={(e) => setTimeoutSeconds(Number(e.target.value))}
                 className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm tabular-nums"
               />
             </div>
@@ -1495,6 +1529,16 @@ function PromptsTab() {
 }
 
 /* ==================== TAB 4: NOTIFICATION CHANNELS ==================== */
+type SmtpSecurity = 'ssl' | 'starttls' | 'none'
+
+function resolveSmtpSecurity(cfg: Record<string, unknown>): SmtpSecurity {
+  const port = Number(cfg.port ?? 587)
+  if (cfg.use_ssl === true || (cfg.use_ssl === undefined && (port === 465 || port === 994))) {
+    return 'ssl'
+  }
+  return cfg.use_tls !== false ? 'starttls' : 'none'
+}
+
 function ChannelsTab() {
   const { locale, t } = useI18n()
   const { pushToast } = useToast()
@@ -1511,12 +1555,12 @@ function ChannelsTab() {
   const [webhookSecret, setWebhookSecret] = useState('')
 
   const [smtpHost, setSmtpHost] = useState('smtp.example.com')
-  const [smtpPort, setSmtpPort] = useState(587)
+  const [smtpPort, setSmtpPort] = useState(465)
   const [smtpUsername, setSmtpUsername] = useState('')
   const [smtpPassword, setSmtpPassword] = useState('')
   const [smtpFrom, setSmtpFrom] = useState('')
   const [smtpTo, setSmtpTo] = useState('')
-  const [smtpTls, setSmtpTls] = useState(true)
+  const [smtpSecurity, setSmtpSecurity] = useState<SmtpSecurity>('ssl')
   const [enabled, setEnabled] = useState(true)
   const [saving, setSaving] = useState(false)
 
@@ -1543,12 +1587,12 @@ function ChannelsTab() {
     setWebhookUrl('')
     setWebhookSecret('')
     setSmtpHost('smtp.example.com')
-    setSmtpPort(587)
+    setSmtpPort(465)
     setSmtpUsername('')
     setSmtpPassword('')
     setSmtpFrom('')
     setSmtpTo('')
-    setSmtpTls(true)
+    setSmtpSecurity('ssl')
     setEnabled(true)
     setModalOpen(true)
   }
@@ -1567,7 +1611,7 @@ function ChannelsTab() {
     setSmtpPassword('')
     setSmtpFrom(String(cfg.from_addr ?? ''))
     setSmtpTo(Array.isArray(cfg.to_addrs) ? cfg.to_addrs.join(', ') : String(cfg.to_addrs ?? ''))
-    setSmtpTls(cfg.use_tls !== false)
+    setSmtpSecurity(resolveSmtpSecurity(cfg))
     setEnabled(ch.enabled)
     setModalOpen(true)
   }
@@ -1609,7 +1653,7 @@ function ChannelsTab() {
             smtpUsername.trim() !== String(prevCfg.username ?? '') ||
             smtpFrom.trim() !== String(prevCfg.from_addr ?? '') ||
             nextToList.join(', ') !== prevTo ||
-            smtpTls !== (prevCfg.use_tls !== false)
+            smtpSecurity !== resolveSmtpSecurity(prevCfg)
 
           if (smtpFieldsChanged || smtpPassword.trim()) {
             config_json = {
@@ -1619,7 +1663,8 @@ function ChannelsTab() {
               ...(smtpPassword.trim() ? { password: smtpPassword.trim() } : {}),
               from_addr: smtpFrom.trim(),
               to_addrs: nextToList,
-              use_tls: smtpTls,
+              use_ssl: smtpSecurity === 'ssl',
+              use_tls: smtpSecurity === 'starttls',
             }
           }
         }
@@ -1649,7 +1694,8 @@ function ChannelsTab() {
                   .split(',')
                   .map((s) => s.trim())
                   .filter(Boolean),
-                use_tls: smtpTls,
+                use_ssl: smtpSecurity === 'ssl',
+                use_tls: smtpSecurity === 'starttls',
               }
 
         await api.createChannel({
@@ -1920,7 +1966,13 @@ function ChannelsTab() {
                     type="number"
                     required
                     value={smtpPort}
-                    onChange={(e) => setSmtpPort(Number(e.target.value))}
+                    onChange={(e) => {
+                      const nextPort = Number(e.target.value)
+                      setSmtpPort(nextPort)
+                      if (nextPort === 465 || nextPort === 994) {
+                        setSmtpSecurity('ssl')
+                      }
+                    }}
                     className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm tabular-nums"
                   />
                 </div>
@@ -1969,15 +2021,29 @@ function ChannelsTab() {
                   />
                 </div>
               </div>
-              <label className="flex items-center gap-2 text-xs font-medium text-slate-700">
-                <input
-                  type="checkbox"
-                  checked={smtpTls}
-                  onChange={(e) => setSmtpTls(e.target.checked)}
-                  className="h-4 w-4 rounded border-slate-300 text-[#FF2442]"
+              <div>
+                <label className="block text-xs font-semibold text-slate-700">{t('chan.smtpSecurity')}</label>
+                <Select
+                  ariaLabel={t('chan.smtpSecurity')}
+                  value={smtpSecurity}
+                  onChange={(val) => {
+                    const nextSec = val as SmtpSecurity
+                    setSmtpSecurity(nextSec)
+                    if (nextSec === 'ssl' && (smtpPort === 587 || smtpPort === 25)) {
+                      setSmtpPort(465)
+                    } else if (nextSec === 'starttls' && (smtpPort === 465 || smtpPort === 994)) {
+                      setSmtpPort(587)
+                    }
+                  }}
+                  className="mt-1 w-full"
+                  options={[
+                    { value: 'ssl', label: t('chan.smtpSecuritySsl') },
+                    { value: 'starttls', label: t('chan.smtpSecurityStarttls') },
+                    { value: 'none', label: t('chan.smtpSecurityNone') },
+                  ]}
                 />
-                {t('chan.smtpTls')}
-              </label>
+                <p className="mt-1 text-[11px] text-slate-500">{t('chan.smtpSecurityHint')}</p>
+              </div>
             </div>
           )}
 
@@ -2360,6 +2426,687 @@ function ExtensionsTab() {
           )}
         </section>
       </div>
+    </div>
+  )
+}
+
+/* ==================== TAB 6: CRAWL RISK CONTROL ==================== */
+function RiskControlTab() {
+  const { locale, t } = useI18n()
+  const { pushToast } = useToast()
+  const [data, setData] = useState<RiskControlSettingsOut | null>(null)
+  const [form, setForm] = useState<RiskControlSettingsPayload>({
+    enabled: true,
+    keyword_delay_min_sec: 8,
+    keyword_delay_max_sec: 15,
+    detail_delay_min_sec: 4,
+    detail_delay_max_sec: 9,
+    max_detail_fetches_per_run: 10,
+    inter_topic_cooldown_sec: 20,
+    rate_limit_cooldown_minutes: 60,
+    schedule_jitter_seconds: 180,
+    skip_existing_detail_fetch: true,
+  })
+  const [loading, setLoading] = useState(true)
+  const [saving, setSaving] = useState(false)
+  const [clearing, setClearing] = useState(false)
+
+  const load = useCallback(async () => {
+    setLoading(true)
+    try {
+      const res = await api.getRiskControlSettings()
+      setData(res)
+      setForm({
+        enabled: res.enabled,
+        keyword_delay_min_sec: res.keyword_delay_min_sec,
+        keyword_delay_max_sec: res.keyword_delay_max_sec,
+        detail_delay_min_sec: res.detail_delay_min_sec,
+        detail_delay_max_sec: res.detail_delay_max_sec,
+        max_detail_fetches_per_run: res.max_detail_fetches_per_run,
+        inter_topic_cooldown_sec: res.inter_topic_cooldown_sec,
+        rate_limit_cooldown_minutes: res.rate_limit_cooldown_minutes,
+        schedule_jitter_seconds: res.schedule_jitter_seconds,
+        skip_existing_detail_fetch: res.skip_existing_detail_fetch,
+      })
+    } catch (err) {
+      pushToast({ title: getErrorMessage(err), variant: 'error' })
+    } finally {
+      setLoading(false)
+    }
+  }, [pushToast])
+
+  useEffect(() => {
+    void load()
+  }, [load])
+
+  const handleSave = async (e: React.FormEvent) => {
+    e.preventDefault()
+    setSaving(true)
+    try {
+      const updated = await api.updateRiskControlSettings(form)
+      setData(updated)
+      pushToast({ title: t('risk.toastSaved'), variant: 'success' })
+    } catch (err) {
+      pushToast({ title: getErrorMessage(err), variant: 'error' })
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  const handleClearCooldown = async () => {
+    setClearing(true)
+    try {
+      const updated = await api.clearRiskControlCooldown()
+      setData(updated)
+      pushToast({ title: t('risk.toastCleared'), variant: 'success' })
+    } catch (err) {
+      pushToast({ title: getErrorMessage(err), variant: 'error' })
+    } finally {
+      setClearing(false)
+    }
+  }
+
+  if (loading && !data) {
+    return <div className="h-64 animate-pulse rounded-xl border border-slate-200 bg-white" />
+  }
+
+  return (
+    <div className="space-y-6">
+      <div>
+        <h2 className="text-base font-semibold text-slate-900">{t('risk.title')}</h2>
+        <p className="mt-0.5 text-xs text-slate-500">{t('risk.subtitle')}</p>
+      </div>
+
+      {/* Cooldown Status Banner */}
+      <div
+        className={`flex flex-wrap items-center justify-between gap-3 rounded-xl border p-4 shadow-sm ${
+          data?.cooldown_active
+            ? 'border-amber-300 bg-amber-50'
+            : 'border-emerald-200 bg-emerald-50/70'
+        }`}
+      >
+        <div className="min-w-0 flex-1 space-y-1">
+          <div className="flex items-center gap-2">
+            {data?.cooldown_active ? (
+              <ShieldAlert className="h-4 w-4 shrink-0 text-amber-700" />
+            ) : (
+              <ShieldCheck className="h-4 w-4 shrink-0 text-emerald-700" />
+            )}
+            <span
+              className={`text-sm font-semibold ${
+                data?.cooldown_active ? 'text-amber-900' : 'text-emerald-900'
+              }`}
+            >
+              {data?.cooldown_active ? t('risk.cooldownActive') : t('risk.cooldownNormal')}
+            </span>
+          </div>
+          {data?.cooldown_active && data.cooldown_until && (
+            <p className="text-xs text-amber-800">
+              {t('risk.cooldownUntil', {
+                time: formatDateTime(data.cooldown_until, locale),
+                minutes: Math.max(Math.ceil(data.cooldown_remaining_seconds / 60), 1),
+              })}
+            </p>
+          )}
+          {data?.last_trigger_reason && (
+            <p className="text-xs text-slate-600">
+              {t('risk.cooldownReason', { reason: data.last_trigger_reason })}
+            </p>
+          )}
+        </div>
+        {data?.cooldown_active && (
+          <button
+            type="button"
+            onClick={() => void handleClearCooldown()}
+            disabled={clearing}
+            className="shrink-0 rounded-lg border border-amber-400 bg-white px-3.5 py-2 text-xs font-semibold text-amber-900 hover:bg-amber-100 disabled:opacity-50"
+          >
+            {t('risk.clearCooldown')}
+          </button>
+        )}
+      </div>
+
+      {/* Presets */}
+      {data?.presets && data.presets.length > 0 && (
+        <div className="space-y-2.5">
+          <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-500">
+            {t('risk.presetsTitle')}
+          </h3>
+          <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
+            {data.presets.map((preset) => (
+              <div
+                key={preset.id}
+                className="flex flex-col justify-between rounded-xl border border-slate-200 bg-white p-4 shadow-sm"
+              >
+                <div>
+                  <p className="text-sm font-semibold text-slate-900">
+                    {locale === 'en-US' ? preset.name_en : preset.name_zh}
+                  </p>
+                  <p className="mt-1 text-xs leading-relaxed text-slate-500">
+                    {locale === 'en-US' ? preset.description_en : preset.description_zh}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setForm(preset.settings)}
+                  className="mt-3 self-start rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100"
+                >
+                  {t('risk.applyPreset')}
+                </button>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* Parameters Form */}
+      <form
+        onSubmit={handleSave}
+        className="space-y-5 rounded-xl border border-[#E2E8F0] bg-white p-5 shadow-sm"
+      >
+        <div className="space-y-2">
+          <label className="flex items-center gap-2 text-xs font-semibold text-slate-800">
+            <input
+              type="checkbox"
+              checked={form.enabled}
+              onChange={(e) => setForm((p) => ({ ...p, enabled: e.target.checked }))}
+              className="h-4 w-4 rounded border-slate-300 text-[#FF2442] focus:ring-[#FF2442]"
+            />
+            {t('risk.fieldEnabled')}
+          </label>
+          <label className="flex items-center gap-2 text-xs font-medium text-slate-700">
+            <input
+              type="checkbox"
+              checked={form.skip_existing_detail_fetch}
+              onChange={(e) =>
+                setForm((p) => ({ ...p, skip_existing_detail_fetch: e.target.checked }))
+              }
+              className="h-4 w-4 rounded border-slate-300 text-[#FF2442] focus:ring-[#FF2442]"
+            />
+            {t('risk.fieldSkipExisting')}
+          </label>
+        </div>
+
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+          <div>
+            <label className="block text-xs font-semibold text-slate-700">
+              {t('risk.fieldKwMin')}
+            </label>
+            <input
+              type="number"
+              step="0.5"
+              min={0}
+              max={120}
+              value={form.keyword_delay_min_sec}
+              onChange={(e) =>
+                setForm((p) => ({ ...p, keyword_delay_min_sec: Number(e.target.value) }))
+              }
+              className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm tabular-nums"
+            />
+          </div>
+          <div>
+            <label className="block text-xs font-semibold text-slate-700">
+              {t('risk.fieldKwMax')}
+            </label>
+            <input
+              type="number"
+              step="0.5"
+              min={0}
+              max={180}
+              value={form.keyword_delay_max_sec}
+              onChange={(e) =>
+                setForm((p) => ({ ...p, keyword_delay_max_sec: Number(e.target.value) }))
+              }
+              className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm tabular-nums"
+            />
+          </div>
+          <div>
+            <label className="block text-xs font-semibold text-slate-700">
+              {t('risk.fieldDetMin')}
+            </label>
+            <input
+              type="number"
+              step="0.5"
+              min={0}
+              max={120}
+              value={form.detail_delay_min_sec}
+              onChange={(e) =>
+                setForm((p) => ({ ...p, detail_delay_min_sec: Number(e.target.value) }))
+              }
+              className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm tabular-nums"
+            />
+          </div>
+          <div>
+            <label className="block text-xs font-semibold text-slate-700">
+              {t('risk.fieldDetMax')}
+            </label>
+            <input
+              type="number"
+              step="0.5"
+              min={0}
+              max={180}
+              value={form.detail_delay_max_sec}
+              onChange={(e) =>
+                setForm((p) => ({ ...p, detail_delay_max_sec: Number(e.target.value) }))
+              }
+              className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm tabular-nums"
+            />
+          </div>
+          <div>
+            <label className="block text-xs font-semibold text-slate-700">
+              {t('risk.fieldMaxDetail')}
+            </label>
+            <input
+              type="number"
+              min={1}
+              max={100}
+              value={form.max_detail_fetches_per_run}
+              onChange={(e) =>
+                setForm((p) => ({ ...p, max_detail_fetches_per_run: Number(e.target.value) }))
+              }
+              className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm tabular-nums"
+            />
+          </div>
+          <div>
+            <label className="block text-xs font-semibold text-slate-700">
+              {t('risk.fieldInterTopic')}
+            </label>
+            <input
+              type="number"
+              step="1"
+              min={0}
+              max={600}
+              value={form.inter_topic_cooldown_sec}
+              onChange={(e) =>
+                setForm((p) => ({ ...p, inter_topic_cooldown_sec: Number(e.target.value) }))
+              }
+              className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm tabular-nums"
+            />
+          </div>
+          <div>
+            <label className="block text-xs font-semibold text-slate-700">
+              {t('risk.fieldCooldownMin')}
+            </label>
+            <input
+              type="number"
+              min={5}
+              max={1440}
+              value={form.rate_limit_cooldown_minutes}
+              onChange={(e) =>
+                setForm((p) => ({ ...p, rate_limit_cooldown_minutes: Number(e.target.value) }))
+              }
+              className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm tabular-nums"
+            />
+          </div>
+          <div>
+            <label className="block text-xs font-semibold text-slate-700">
+              {t('risk.fieldJitterSec')}
+            </label>
+            <input
+              type="number"
+              min={0}
+              max={3600}
+              value={form.schedule_jitter_seconds}
+              onChange={(e) =>
+                setForm((p) => ({ ...p, schedule_jitter_seconds: Number(e.target.value) }))
+              }
+              className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm tabular-nums"
+            />
+          </div>
+        </div>
+
+        <div className="flex justify-end border-t border-slate-100 pt-4">
+          <button
+            type="submit"
+            disabled={saving}
+            className="inline-flex items-center gap-1.5 rounded-lg bg-[#FF2442] px-4 py-2 text-xs font-semibold text-white hover:bg-[#E11D38] disabled:opacity-50"
+          >
+            <Save className="h-3.5 w-3.5" />
+            {saving ? t('common.saving') : t('risk.saveBtn')}
+          </button>
+        </div>
+      </form>
+    </div>
+  )
+}
+
+/* ==================== TAB 7: CONFIG IMPORT / EXPORT ==================== */
+const ALL_BACKUP_SECTIONS: Array<{ id: ConfigSectionName; labelKey: TranslationKey }> = [
+  { id: 'topics', labelKey: 'backup.sectionTopics' },
+  { id: 'schedules', labelKey: 'backup.sectionSchedules' },
+  { id: 'prompts', labelKey: 'backup.sectionPrompts' },
+  { id: 'risk_control', labelKey: 'backup.sectionRisk' },
+  { id: 'app_settings', labelKey: 'backup.sectionApp' },
+]
+
+function ConfigBackupTab() {
+  const { t } = useI18n()
+  const { pushToast } = useToast()
+  const fileInputRef = useRef<HTMLInputElement | null>(null)
+
+  const [exportSections, setExportSections] = useState<ConfigSectionName[]>([
+    'topics',
+    'schedules',
+    'prompts',
+    'risk_control',
+    'app_settings',
+  ])
+  const [importSections, setImportSections] = useState<ConfigSectionName[]>([
+    'topics',
+    'schedules',
+    'prompts',
+    'risk_control',
+    'app_settings',
+  ])
+  const [rawJson, setRawJson] = useState('')
+  const [conflictStrategy, setConflictStrategy] = useState<'merge_skip' | 'merge_overwrite'>(
+    'merge_skip',
+  )
+  const [exporting, setExporting] = useState(false)
+  const [importing, setImporting] = useState(false)
+  const [result, setResult] = useState<ConfigImportResultOut | null>(null)
+
+  const toggleSection = (
+    setList: React.Dispatch<React.SetStateAction<ConfigSectionName[]>>,
+    sec: ConfigSectionName,
+  ) => {
+    setList((prev) => (prev.includes(sec) ? prev.filter((item) => item !== sec) : [...prev, sec]))
+  }
+
+  const handleDownloadExport = async () => {
+    if (exportSections.length === 0) return
+    setExporting(true)
+    try {
+      const bundle = await api.exportConfig(exportSections)
+      const jsonText = JSON.stringify(bundle, null, 2)
+      setRawJson(jsonText)
+      const blob = new Blob([jsonText], { type: 'application/json;charset=utf-8' })
+      const url = URL.createObjectURL(blob)
+      const a = document.createElement('a')
+      const stamp = new Date().toISOString().slice(0, 10)
+      a.href = url
+      a.download = `xhs-radar-config-${stamp}.json`
+      a.click()
+      URL.revokeObjectURL(url)
+    } catch (err) {
+      pushToast({ title: getErrorMessage(err), variant: 'error' })
+    } finally {
+      setExporting(false)
+    }
+  }
+
+  const handleCopyExport = async () => {
+    if (exportSections.length === 0) return
+    setExporting(true)
+    try {
+      const bundle = await api.exportConfig(exportSections)
+      const jsonText = JSON.stringify(bundle, null, 2)
+      setRawJson(jsonText)
+      await navigator.clipboard.writeText(jsonText)
+      pushToast({ title: t('backup.toastCopied'), variant: 'success' })
+    } catch (err) {
+      pushToast({ title: getErrorMessage(err), variant: 'error' })
+    } finally {
+      setExporting(false)
+    }
+  }
+
+  const handleLoadStarter = async () => {
+    setExporting(true)
+    try {
+      const bundle = await api.exportStarterConfig()
+      setRawJson(JSON.stringify(bundle, null, 2))
+      setResult(null)
+      pushToast({ title: t('backup.toastStarterLoaded'), variant: 'success' })
+    } catch (err) {
+      pushToast({ title: getErrorMessage(err), variant: 'error' })
+    } finally {
+      setExporting(false)
+    }
+  }
+
+  const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0]
+    if (!file) return
+    try {
+      const text = await file.text()
+      setRawJson(text)
+      setResult(null)
+    } catch (err) {
+      pushToast({ title: getErrorMessage(err), variant: 'error' })
+    }
+    e.target.value = ''
+  }
+
+  const runImport = async (dryRun: boolean) => {
+    let parsed: ConfigBundle
+    try {
+      parsed = JSON.parse(rawJson) as ConfigBundle
+    } catch {
+      pushToast({ title: t('backup.toastInvalidJson'), variant: 'error' })
+      return
+    }
+    setImporting(true)
+    try {
+      const res = await api.importConfig({
+        bundle: parsed,
+        conflict_strategy: conflictStrategy,
+        sections: importSections,
+        dry_run: dryRun,
+      })
+      setResult(res)
+      pushToast({
+        title: dryRun ? t('backup.toastDryOk') : t('backup.toastImportOk'),
+        variant: 'success',
+      })
+    } catch (err) {
+      pushToast({ title: getErrorMessage(err), variant: 'error' })
+    } finally {
+      setImporting(false)
+    }
+  }
+
+  return (
+    <div className="space-y-6">
+      <div>
+        <h2 className="text-base font-semibold text-slate-900">{t('backup.title')}</h2>
+        <p className="mt-0.5 text-xs text-slate-500">{t('backup.subtitle')}</p>
+      </div>
+
+      <div className="flex items-start gap-2.5 rounded-xl border border-sky-200 bg-sky-50/70 p-3.5 text-xs text-sky-900">
+        <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-sky-700" />
+        <p>{t('backup.securityNotice')}</p>
+      </div>
+
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+        {/* Export & Starter */}
+        <section className="space-y-4 rounded-xl border border-[#E2E8F0] bg-white p-5 shadow-sm">
+          <div>
+            <h3 className="text-sm font-semibold text-slate-900">{t('backup.exportTitle')}</h3>
+            <p className="mt-0.5 text-xs text-slate-500">{t('backup.exportDesc')}</p>
+          </div>
+
+          <div className="space-y-2">
+            {ALL_BACKUP_SECTIONS.map((sec) => (
+              <label key={sec.id} className="flex items-center gap-2 text-xs text-slate-700">
+                <input
+                  type="checkbox"
+                  checked={exportSections.includes(sec.id)}
+                  onChange={() => toggleSection(setExportSections, sec.id)}
+                  className="h-4 w-4 rounded border-slate-300 text-[#FF2442] focus:ring-[#FF2442]"
+                />
+                {t(sec.labelKey)}
+              </label>
+            ))}
+          </div>
+
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              disabled={exporting || exportSections.length === 0}
+              onClick={() => void handleDownloadExport()}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-[#0F172A] px-3.5 py-2 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-50"
+            >
+              <Download className="h-3.5 w-3.5" />
+              {t('backup.downloadBtn')}
+            </button>
+            <button
+              type="button"
+              disabled={exporting || exportSections.length === 0}
+              onClick={() => void handleCopyExport()}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+            >
+              <Copy className="h-3.5 w-3.5" />
+              {t('backup.copyBtn')}
+            </button>
+          </div>
+
+          <div className="border-t border-slate-100 pt-4">
+            <button
+              type="button"
+              disabled={exporting}
+              onClick={() => void handleLoadStarter()}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-rose-200 bg-[#FFF1F2] px-3.5 py-2 text-xs font-semibold text-[#BE123C] hover:bg-[#FFE4E6] disabled:opacity-50"
+            >
+              <Sparkles className="h-3.5 w-3.5" />
+              {t('backup.loadStarterBtn')}
+            </button>
+            <p className="mt-1.5 text-[11px] leading-relaxed text-slate-500">
+              {t('backup.starterDesc')}
+            </p>
+          </div>
+        </section>
+
+        {/* Import */}
+        <section className="space-y-4 rounded-xl border border-[#E2E8F0] bg-white p-5 shadow-sm">
+          <div className="flex flex-wrap items-start justify-between gap-2">
+            <div>
+              <h3 className="text-sm font-semibold text-slate-900">{t('backup.importTitle')}</h3>
+              <p className="mt-0.5 text-xs text-slate-500">{t('backup.importDesc')}</p>
+            </div>
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept=".json,application/json"
+              onChange={(e) => void handleFileUpload(e)}
+              className="hidden"
+            />
+            <button
+              type="button"
+              onClick={() => fileInputRef.current?.click()}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100"
+            >
+              <Upload className="h-3.5 w-3.5" />
+              {t('backup.uploadFile')}
+            </button>
+          </div>
+
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <div>
+              <label className="block text-xs font-semibold text-slate-700">
+                {t('backup.conflictLabel')}
+              </label>
+              <Select
+                ariaLabel={t('backup.conflictLabel')}
+                value={conflictStrategy}
+                onChange={(val) =>
+                  setConflictStrategy(val as 'merge_skip' | 'merge_overwrite')
+                }
+                className="mt-1 w-full"
+                options={[
+                  { value: 'merge_skip', label: t('backup.conflictSkip') },
+                  { value: 'merge_overwrite', label: t('backup.conflictOverwrite') },
+                ]}
+              />
+            </div>
+            <div className="flex flex-wrap items-end gap-x-3 gap-y-1.5">
+              {ALL_BACKUP_SECTIONS.map((sec) => (
+                <label key={sec.id} className="flex items-center gap-1.5 text-[11px] text-slate-700">
+                  <input
+                    type="checkbox"
+                    checked={importSections.includes(sec.id)}
+                    onChange={() => toggleSection(setImportSections, sec.id)}
+                    className="h-3.5 w-3.5 rounded border-slate-300 text-[#FF2442] focus:ring-[#FF2442]"
+                  />
+                  {t(sec.labelKey).split(' ')[0]}
+                </label>
+              ))}
+            </div>
+          </div>
+
+          <textarea
+            rows={10}
+            value={rawJson}
+            onChange={(e) => {
+              setRawJson(e.target.value)
+              setResult(null)
+            }}
+            placeholder='{"schema_version": 1, "app": "xhs-radar", "topics": [...]}'
+            className="w-full rounded-lg border border-slate-300 p-3 font-mono text-[11px] text-slate-800 focus:border-[#FF2442] focus:outline-none"
+          />
+
+          <div className="flex flex-wrap justify-end gap-2">
+            <button
+              type="button"
+              disabled={importing || !rawJson.trim() || importSections.length === 0}
+              onClick={() => void runImport(true)}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+            >
+              <Eye className="h-3.5 w-3.5" />
+              {t('backup.dryRunBtn')}
+            </button>
+            <button
+              type="button"
+              disabled={importing || !rawJson.trim() || importSections.length === 0}
+              onClick={() => void runImport(false)}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-[#FF2442] px-4 py-2 text-xs font-semibold text-white hover:bg-[#E11D38] disabled:opacity-50"
+            >
+              <Check className="h-3.5 w-3.5" />
+              {t('backup.importBtn')}
+            </button>
+          </div>
+        </section>
+      </div>
+
+      {result && (
+        <section className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
+          <div className="flex items-center gap-2">
+            <CheckCircle2 className="h-4 w-4 text-emerald-600" />
+            <h3 className="text-sm font-semibold text-slate-900">{t('backup.previewTitle')}</h3>
+          </div>
+          <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-5">
+            {result.applied_sections.map((sec) => {
+              const counts = result.summary[sec] || { created: 0, updated: 0, skipped: 0 }
+              return (
+                <div key={sec} className="rounded-lg border border-slate-200 bg-slate-50 p-3 text-xs">
+                  <p className="font-semibold text-slate-800">{sec}</p>
+                  <div className="mt-1.5 flex flex-wrap gap-2 text-[11px] tabular-nums">
+                    <span className="text-emerald-700">
+                      {t('backup.statCreated', { count: counts.created })}
+                    </span>
+                    <span className="text-indigo-700">
+                      {t('backup.statUpdated', { count: counts.updated })}
+                    </span>
+                    <span className="text-slate-500">
+                      {t('backup.statSkipped', { count: counts.skipped })}
+                    </span>
+                  </div>
+                </div>
+              )
+            })}
+          </div>
+          {result.warnings.length > 0 && (
+            <div className="mt-3 space-y-1 rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-800">
+              {result.warnings.map((w, idx) => (
+                <div key={idx} className="flex items-start gap-1.5">
+                  <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                  <span>{w}</span>
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
+      )}
     </div>
   )
 }

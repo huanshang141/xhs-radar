@@ -125,6 +125,16 @@ async def init_db(engine: AsyncEngine | None = None) -> None:
             col_names = {row[1] for row in cols.fetchall()}
             if "custom_prompt" not in col_names:
                 await conn.execute(text("ALTER TABLE topics ADD COLUMN custom_prompt TEXT"))
+            if "search_sort" not in col_names:
+                await conn.execute(
+                    text("ALTER TABLE topics ADD COLUMN search_sort VARCHAR(32) NOT NULL DEFAULT 'general'")
+                )
+            if "max_note_age_days" not in col_names:
+                await conn.execute(text("ALTER TABLE topics ADD COLUMN max_note_age_days INTEGER"))
+            if "report_sort_by" not in col_names:
+                await conn.execute(
+                    text("ALTER TABLE topics ADD COLUMN report_sort_by VARCHAR(24) NOT NULL DEFAULT 'heat'")
+                )
 
             rep_cols = await conn.execute(text("PRAGMA table_info(reports)"))
             rep_col_names = {row[1] for row in rep_cols.fetchall()}
@@ -133,6 +143,15 @@ async def init_db(engine: AsyncEngine | None = None) -> None:
             if "prompt_version_label" not in rep_col_names:
                 await conn.execute(
                     text("ALTER TABLE reports ADD COLUMN prompt_version_label VARCHAR(120)")
+                )
+
+            llm_cols = await conn.execute(text("PRAGMA table_info(llm_providers)"))
+            llm_col_names = {row[1] for row in llm_cols.fetchall()}
+            if "timeout_seconds" not in llm_col_names:
+                await conn.execute(
+                    text(
+                        "ALTER TABLE llm_providers ADD COLUMN timeout_seconds FLOAT NOT NULL DEFAULT 120.0"
+                    )
                 )
 
 

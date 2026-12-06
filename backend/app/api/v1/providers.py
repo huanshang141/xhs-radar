@@ -34,6 +34,7 @@ def _provider_to_out(provider: LLMProvider) -> LLMProviderOut:
         model=provider.model,
         temperature=provider.temperature,
         max_tokens=provider.max_tokens,
+        timeout_seconds=provider.timeout_seconds,
         is_active=provider.is_active,
         last_tested_at=ensure_utc(provider.last_tested_at),
         last_test_status=provider.last_test_status,
@@ -80,6 +81,7 @@ async def create_provider(
         model=payload.model.strip(),
         temperature=payload.temperature,
         max_tokens=payload.max_tokens,
+        timeout_seconds=payload.timeout_seconds,
         is_active=payload.is_active,
         created_at=now,
         updated_at=now,
@@ -122,6 +124,8 @@ async def update_provider(
         provider.temperature = payload.temperature
     if payload.max_tokens is not None:
         provider.max_tokens = payload.max_tokens
+    if payload.timeout_seconds is not None:
+        provider.timeout_seconds = payload.timeout_seconds
     if payload.is_active is True:
         await session.execute(
             update(LLMProvider).where(LLMProvider.id != provider.id).values(is_active=False)
@@ -169,6 +173,7 @@ async def test_provider(
         model=provider.model,
         temperature=provider.temperature,
         max_tokens=min(provider.max_tokens, 64),
+        timeout=provider.timeout_seconds,
     )
     res = await adapter.health_check()
     if hasattr(adapter, "aclose"):

@@ -5,7 +5,9 @@ from __future__ import annotations
 import json
 import re
 from collections.abc import Sequence
+from datetime import UTC
 from typing import Any
+from zoneinfo import ZoneInfo
 
 from app.llm.base import LLMError, LLMProviderAdapter, TopicSummaryOutput
 from app.models.entities import Note
@@ -49,6 +51,17 @@ def extract_json_payload(raw_text: str) -> dict[str, Any]:
     raise ValueError("Could not locate valid JSON object in LLM response")
 
 
+_SHANGHAI_TZ = ZoneInfo("Asia/Shanghai")
+
+
+def _fmt_local_dt(dt: Any) -> str:
+    if dt is None:
+        return "未知"
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=UTC)
+    return dt.astimezone(_SHANGHAI_TZ).strftime("%Y-%m-%d %H:%M")
+
+
 class TopicSummarizer:
     """Formats notes for LLM summarization, validates structured output, and renders Markdown."""
 
@@ -57,9 +70,13 @@ class TopicSummarizer:
         for idx, note in enumerate(notes[:30], start=1):
             excerpt = (note.content or "").strip().replace("\n", " ")[:400]
             tags = ", ".join(note.tags_json or [])
+            pub_str = _fmt_local_dt(note.published_at)
+            seen_str = _fmt_local_dt(note.first_seen_at)
             note_lines.append(
                 f"{idx}. [note_id={note.platform_note_id}] "
                 f"标题: {note.title or '(无标题)'} | "
+                f"发布时间: {pub_str} | "
+                f"首次发现: {seen_str} | "
                 f"作者: {note.author_name or '未知'} | "
                 f"点赞: {note.latest_likes}, 收藏: {note.latest_collects}, "
                 f"评论: {note.latest_comments}, 分享: {note.latest_shares}, "
