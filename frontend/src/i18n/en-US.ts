@@ -336,6 +336,7 @@ export const enUS: Record<TranslationKey, string> = {
   'reports.execSummary': 'Executive Summary',
   'reports.keyInsights': 'Key Insights',
   'reports.highlights': 'User-Interest Highlights',
+  'reports.noHighlights': 'No high-value highlights for this period.',
   'reports.fitSuffix': 'fit',
   'reports.actions': 'Recommended Actions',
   'reports.sourceNotes': 'Included Source Notes ({{count}})',

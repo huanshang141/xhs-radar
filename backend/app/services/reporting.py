@@ -22,6 +22,7 @@ from app.models.entities import (
 )
 from app.models.schemas import ReportItemOut, ReportOut, redact_sensitive_text
 from app.notifications.base import NotificationPayload
+from app.notifications.html_renderer import to_beijing_dt
 from app.notifications.registry import notification_registry
 from app.services.prompts import get_app_locale, get_prompt_settings
 from app.services.trends import ensure_utc
@@ -92,24 +93,25 @@ async def dispatch_report(
     if not channels:
         return []
 
-    # Load linked notes for note_links payload
-    items_stmt = (
-        select(ReportItem, Note)
-        .join(Note, Note.id == ReportItem.note_id)
-        .where(ReportItem.report_id == report.id)
-        .order_by(ReportItem.rank.asc())
-    )
-    item_rows = (await session.execute(items_stmt)).all()
-    note_links = [
-        {"title": note.title or note.platform_note_id, "url": note.note_url}
-        for _, note in item_rows
-    ]
+    # Only surface LLM-recommended highlight links in push notifications (avoid dumping full candidate list)
+    structured = dict(report.structured_json or {})
+    raw_highlights = structured.get("user_interest_highlights")
+    note_links: list[dict[str, str]] = []
+    if isinstance(raw_highlights, list):
+        for item in raw_highlights:
+            if not isinstance(item, dict):
+                continue
+            url = str(item.get("note_url") or "").strip()
+            if not url:
+                continue
+            title = str(item.get("title") or item.get("note_id") or url).strip()
+            note_links.append({"title": title, "url": url})
 
     payload = NotificationPayload(
         report_id=report.id,
         title=report.title,
         summary_markdown=report.summary_markdown,
-        structured_json=dict(report.structured_json or {}),
+        structured_json=structured,
         note_links=note_links,
         created_at=ensure_utc(report.created_at) or datetime.now(UTC),
     )
@@ -118,6 +120,7 @@ async def dispatch_report(
     success_count = 0
     fail_count = 0
     now = datetime.now(UTC)
+    now_local_iso = to_beijing_dt(now).isoformat()
 
     for ch in channels:
         config = dict(ch.config_json or {})
@@ -132,7 +135,7 @@ async def dispatch_report(
                 "channel_type": ch.channel_type,
                 "ok": True,
                 "dry_run": dry_run,
-                "timestamp": now.isoformat(),
+                "timestamp": now_local_iso,
                 "detail": send_res,
             }
             if not dry_run:
@@ -147,7 +150,7 @@ async def dispatch_report(
                 "channel_type": ch.channel_type,
                 "ok": False,
                 "dry_run": dry_run,
-                "timestamp": now.isoformat(),
+                "timestamp": now_local_iso,
                 "error": safe_err,
             }
             if not dry_run:
@@ -285,9 +288,11 @@ async def generate_report(
     structured_payload = summary_output.model_dump()
     if summarizer.last_analysis_meta:
         structured_payload["analysis_meta"] = dict(summarizer.last_analysis_meta)
+    now_local = to_beijing_dt(now)
+    tz_label = "北京时间" if locale != "en-US" else "UTC+8"
     report = Report(
         topic_id=topic_id,
-        title=f"{topic_name} · {now.strftime('%Y-%m-%d %H:%M UTC')}",
+        title=f"{topic_name} · {now_local.strftime('%Y-%m-%d %H:%M')} ({tz_label})",
         period_start=period_start,
         period_end=period_end,
         llm_provider_name=provider_name or ("extractive_fallback" if allow_extractive_fallback else None),

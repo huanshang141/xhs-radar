@@ -13,6 +13,7 @@ import httpx
 
 from app.models.schemas import redact_sensitive_text
 from app.notifications.base import NotificationChannelAdapter, NotificationPayload
+from app.notifications.html_renderer import to_beijing_dt
 
 
 def build_webhook_body(
@@ -82,7 +83,7 @@ def build_webhook_body(
         "summary_markdown": payload.summary_markdown,
         "structured_json": payload.structured_json,
         "note_links": payload.note_links,
-        "created_at": payload.created_at.isoformat(),
+        "created_at": to_beijing_dt(payload.created_at).isoformat(),
     }
 
 

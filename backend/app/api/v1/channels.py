@@ -21,7 +21,9 @@ from app.models.schemas import (
     redact_sensitive_text,
 )
 from app.notifications.base import NotificationPayload
+from app.notifications.html_renderer import format_beijing_time
 from app.notifications.registry import notification_registry
+from app.services.prompts import get_app_locale
 from app.services.trends import ensure_utc
 
 router = APIRouter(prefix="/channels", tags=["channels"])
@@ -160,22 +162,35 @@ async def test_channel(
         raise HTTPException(status_code=404, detail=f"Channel {channel_id} not found")
 
     dry_run = payload.dry_run if payload is not None else True
-    sample_payload = NotificationPayload(
-        report_id=0,
-        title="XHS Radar Test Notification",
-        summary_markdown=(
+    locale = await get_app_locale(session)
+    now = datetime.now(UTC)
+    if locale != "en-US":
+        test_title = f"XHS Radar 测试通知 · {format_beijing_time(now, locale=locale)}"
+        test_md = (
+            "## 通知渠道连通性测试\n\n"
+            "这是一条来自 **XHS Radar** 的测试消息，用于验证 HTML 邮件排版与北京时间展示。\n\n"
+            "- **示例推荐**：[点击查看小红书示例笔记](https://www.xiaohongshu.com/explore/sample)\n"
+            "- 当前所有推送时间均已切换为 **北京时间（UTC+8）**。"
+        )
+    else:
+        test_title = f"XHS Radar Test Notification · {format_beijing_time(now, locale=locale)}"
+        test_md = (
             "## Test Delivery\n\n"
             "This is a verification message from **XHS Radar**.\n\n"
             "- [Sample Xiaohongshu Note](https://www.xiaohongshu.com/explore/sample)"
-        ),
-        structured_json={"executive_summary": "Test notification delivery."},
+        )
+    sample_payload = NotificationPayload(
+        report_id=0,
+        title=test_title,
+        summary_markdown=test_md,
+        structured_json={},
         note_links=[
             {
                 "title": "Sample Xiaohongshu Note",
                 "url": "https://www.xiaohongshu.com/explore/sample",
             }
         ],
-        created_at=datetime.now(UTC),
+        created_at=now,
     )
     config = dict(ch.config_json or {})
     if ch.webhook_format and "webhook_format" not in config:

@@ -303,16 +303,91 @@ async def test_topic_summarizer_extracts_json_and_preserves_original_note_links(
     # Repaired highlight restores canonical note_url from DB Note instead of LLM hallucinated link
     assert summary.user_interest_highlights[0]["note_url"] == "https://www.xiaohongshu.com/explore/note_llm_001"
     assert "https://www.xiaohongshu.com/explore/note_llm_001" in markdown
-    assert "https://www.xiaohongshu.com/explore/note_llm_002" in markdown
-    assert "## 收录笔记与原始链接" in markdown
+    # Complete candidate list must NOT be appended to markdown
+    assert "https://www.xiaohongshu.com/explore/note_llm_002" not in markdown
+    assert "## 收录笔记与原始链接" not in markdown
 
-    # English locale rendering also supported
+    # English locale rendering also supported without full candidate dump
     en_md = summarizer.render_markdown("AI Agent", summary, notes, locale="en-US")
-    assert "## Included Notes & Original Links" in en_md
+    assert "## Included Notes & Original Links" not in en_md
 
     # Test extract_json_payload helper with surrounding prose
     parsed = extract_json_payload("Preamble {\"a\": 1, \"b\": \"ok\"} trailing")
     assert parsed == {"a": 1, "b": "ok"}
+
+
+@pytest.mark.asyncio
+async def test_topic_summarizer_allows_zero_and_many_highlights_without_forced_backfill() -> None:
+    now = datetime.now(UTC)
+    notes = [
+        Note(
+            id=idx,
+            platform="xiaohongshu",
+            platform_note_id=f"flex_{idx}",
+            matched_keywords_json=["羊毛"],
+            title=f"候选笔记 {idx}",
+            content=f"内容 {idx}",
+            note_url=f"https://www.xiaohongshu.com/explore/flex_{idx}",
+            latest_likes=100 + idx,
+            latest_heat_score=float(200 + idx),
+            first_seen_at=now,
+            last_seen_at=now,
+        )
+        for idx in range(1, 11)
+    ]
+
+    class ZeroHighlightAdapter:
+        provider_type = "openai_compat"
+        last_usage = None
+
+        async def complete(self, messages: list[dict[str, Any]], *, json_mode: bool = False) -> str:
+            return json.dumps(
+                {
+                    "executive_summary": "【本期无高价值新羊毛】均为历史旧帖。",
+                    "key_insights": [],
+                    "user_interest_highlights": [],
+                    "overall_sentiment": "neutral",
+                    "recommended_actions": [],
+                },
+                ensure_ascii=False,
+            )
+
+    summarizer = TopicSummarizer()
+    zero_summary, zero_md = await summarizer.summarize("羊毛", notes, ZeroHighlightAdapter())  # type: ignore[arg-type]
+    assert zero_summary.user_interest_highlights == []
+    assert "本期暂无值得重点推荐的笔记" in zero_md
+    assert "flex_1" not in zero_md
+
+    class TenHighlightAdapter:
+        provider_type = "openai_compat"
+        last_usage = None
+
+        async def complete(self, messages: list[dict[str, Any]], *, json_mode: bool = False) -> str:
+            return json.dumps(
+                {
+                    "executive_summary": "本期高价值羊毛较多，共筛选 10 篇。",
+                    "key_insights": ["多平台同时放水"],
+                    "user_interest_highlights": [
+                        {
+                            "title": n.title,
+                            "note_id": n.platform_note_id,
+                            "note_url": n.note_url,
+                            "why_relevant": "【优惠力度】立减 10 元｜【渠道/路径】云闪付｜【门槛与截止】未标明｜【时效/避坑】建议尽早",
+                            "sentiment": "positive",
+                            "relevance_score": 0.9,
+                        }
+                        for n in notes
+                    ],
+                    "overall_sentiment": "positive",
+                    "recommended_actions": ["按需领取"],
+                },
+                ensure_ascii=False,
+            )
+
+    many_summary, many_md = await summarizer.summarize("羊毛", notes, TenHighlightAdapter())  # type: ignore[arg-type]
+    assert len(many_summary.user_interest_highlights) == 10
+    for idx in range(1, 11):
+        assert f"flex_{idx}" in many_md
 
 
 @pytest.mark.asyncio

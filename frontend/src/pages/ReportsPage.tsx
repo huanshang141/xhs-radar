@@ -23,7 +23,7 @@ import { useToast } from '../components/ToastContext'
 import { useI18n } from '../i18n/I18nContext'
 import type { TranslationKey } from '../i18n/zh-CN'
 import type { ChannelOut, ReportOut, ReportTaskOut, TopicOut } from '../types/api'
-import { formatDateTime, formatHeat, safeExternalUrl } from '../utils/format'
+import { formatDateTime, safeExternalUrl } from '../utils/format'
 
 export function ReportsPage() {
   const { locale, t } = useI18n()
@@ -635,11 +635,11 @@ export function ReportsPage() {
                     )}
 
                     {/* User-Interest Highlights */}
-                    {highlights.length > 0 && (
-                      <div>
-                        <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-500">
-                          {t('reports.highlights')}
-                        </h3>
+                    <div>
+                      <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-500">
+                        {t('reports.highlights')} ({highlights.length})
+                      </h3>
+                      {highlights.length > 0 ? (
                         <div className="mt-2.5 space-y-3">
                           {highlights.map((item, idx) => (
                             <div
@@ -679,8 +679,12 @@ export function ReportsPage() {
                             </div>
                           ))}
                         </div>
-                      </div>
-                    )}
+                      ) : (
+                        <div className="mt-2.5 rounded-xl border border-dashed border-slate-200 bg-slate-50/70 p-4 text-xs text-slate-500">
+                          {t('reports.noHighlights')}
+                        </div>
+                      )}
+                    </div>
 
                     {/* Recommended Actions */}
                     {recommendedActions.length > 0 && (
@@ -697,52 +701,6 @@ export function ReportsPage() {
                             </li>
                           ))}
                         </ul>
-                      </div>
-                    )}
-
-                    {/* Referenced Report Items */}
-                    {selectedReport.items && selectedReport.items.length > 0 && (
-                      <div>
-                        <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-500">
-                          {t('reports.sourceNotes', { count: selectedReport.items.length })}
-                        </h3>
-                        <div className="mt-2.5 divide-y divide-slate-100 rounded-xl border border-slate-200">
-                          {selectedReport.items.map((item) => (
-                            <div
-                              key={item.note_id}
-                              className="flex items-center justify-between gap-3 px-4 py-3 text-xs"
-                            >
-                              <div className="min-w-0 flex-1">
-                                <div className="flex items-center gap-2">
-                                  <span className="font-semibold text-slate-400 tabular-nums">
-                                    #{item.rank}
-                                  </span>
-                                  {safeExternalUrl(item.note_url) ? (
-                                    <a
-                                      href={safeExternalUrl(item.note_url)!}
-                                      target="_blank"
-                                      rel="noopener noreferrer"
-                                      className="inline-flex min-w-0 items-center gap-1 font-semibold text-slate-900 hover:text-[#FF2442]"
-                                    >
-                                      <span className="line-clamp-2 sm:truncate">{item.title}</span>
-                                      <ExternalLink className="h-3 w-3 shrink-0" />
-                                    </a>
-                                  ) : (
-                                    <span className="line-clamp-2 font-semibold text-slate-900 sm:truncate">
-                                      {item.title}
-                                    </span>
-                                  )}
-                                </div>
-                                {item.reason && (
-                                  <p className="mt-0.5 text-slate-500">{item.reason}</p>
-                                )}
-                              </div>
-                              <span className="shrink-0 font-bold text-[#FF2442] tabular-nums">
-                                {formatHeat(item.heat_score, locale)}
-                              </span>
-                            </div>
-                          ))}
-                        </div>
                       </div>
                     )}
                   </>

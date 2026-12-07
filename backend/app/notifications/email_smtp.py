@@ -3,13 +3,18 @@
 from __future__ import annotations
 
 import asyncio
-import html
 import smtplib
 import ssl
 from email.message import EmailMessage
+from email.utils import format_datetime
 from typing import Any
 
 from app.notifications.base import NotificationChannelAdapter, NotificationPayload
+from app.notifications.html_renderer import (
+    format_beijing_time,
+    render_report_email_html,
+    to_beijing_dt,
+)
 
 IMPLICIT_SSL_PORTS = frozenset({465, 994})
 
@@ -23,19 +28,7 @@ def _resolve_smtp_security(config: dict[str, Any]) -> tuple[int, bool, bool]:
 
 
 def _build_html_body(payload: NotificationPayload) -> str:
-    summary_html = html.escape(payload.summary_markdown).replace("\n", "<br>")
-    links_html = "".join(
-        f'<li><a href="{html.escape(item.get("url", "#"))}">'
-        f'{html.escape(item.get("title") or item.get("url", "Note"))}</a></li>'
-        for item in payload.note_links
-    )
-    return (
-        "<html><body style=\"font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; color: #0F172A;\">"
-        f"<h2>{html.escape(payload.title)}</h2>"
-        f"<div style=\"line-height:1.6;\">{summary_html}</div>"
-        + (f"<h3>Note Links</h3><ul>{links_html}</ul>" if links_html else "")
-        + "</body></html>"
-    )
+    return render_report_email_html(payload)
 
 
 def _send_smtp_sync(msg: EmailMessage, config: dict[str, Any]) -> None:
@@ -113,10 +106,13 @@ class EmailSmtpChannel(NotificationChannelAdapter):
         if not from_addr:
             from_addr = "xhs-radar@localhost"
 
+        beijing_dt = to_beijing_dt(payload.created_at)
+
         msg = EmailMessage()
         msg["Subject"] = payload.title
         msg["From"] = from_addr
         msg["To"] = ", ".join(to_addrs)
+        msg["Date"] = format_datetime(beijing_dt)
         msg.set_content(payload.summary_markdown)
         msg.add_alternative(_build_html_body(payload), subtype="html")
 
@@ -129,6 +125,7 @@ class EmailSmtpChannel(NotificationChannelAdapter):
             "port": port,
             "use_ssl": use_ssl,
             "use_tls": use_tls,
+            "date_beijing": format_beijing_time(beijing_dt),
             "note_link_count": len(payload.note_links),
         }
 

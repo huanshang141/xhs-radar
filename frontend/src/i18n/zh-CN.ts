@@ -334,6 +334,7 @@ export const zhCN = {
   'reports.execSummary': '执行摘要',
   'reports.keyInsights': '关键洞察',
   'reports.highlights': '重点推荐笔记',
+  'reports.noHighlights': '本期筛选后暂无值得重点推荐的笔记。',
   'reports.fitSuffix': '匹配度',
   'reports.actions': '行动建议',
   'reports.sourceNotes': '收录原始笔记与链接 ({{count}})',

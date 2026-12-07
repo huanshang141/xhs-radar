@@ -830,3 +830,160 @@ async def test_multi_keyword_single_crawl_dedup_preserves_all_matched_keywords(
     assert api_notes.status_code == 200
     assert api_notes.json()["total"] == 1
     assert set(api_notes.json()["items"][0]["matched_keywords"]) == {"手冲咖啡", "磨豆机"}
+
+
+@pytest.mark.asyncio
+async def test_report_beijing_timezone_highlight_only_links_and_html_email(
+    db_session: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import email
+    import email.policy
+
+    from app.llm.registry import llm_registry
+    from app.models.entities import LLMProvider
+    from app.notifications.html_renderer import markdown_to_email_html, render_report_email_html
+    from app.services.reporting import dispatch_report
+
+    # 1. markdown_to_email_html handles Markdown formatting & blocks XSS
+    rendered_md = markdown_to_email_html(
+        "# 标题\n\n**加粗** 和 *斜体* 与 `code` 以及 [安全链接](https://www.xiaohongshu.com/explore/1)\n"
+        "[恶意](javascript:alert(1)) <script>alert(1)</script>\n\n> 引用提示\n\n- 列表项 A\n"
+    )
+    assert "<h1" in rendered_md
+    assert "<strong" in rendered_md
+    assert "<code" in rendered_md
+    assert 'href="https://www.xiaohongshu.com/explore/1"' in rendered_md
+    assert "javascript:alert" not in rendered_md
+    assert "<script>" not in rendered_md
+    assert "&lt;script&gt;alert(1)&lt;/script&gt;" in rendered_md
+    assert "<blockquote" in rendered_md
+    assert "<ul" in rendered_md
+
+    # 2. Seed 2 candidate notes, LLM recommends ONLY note_1
+    now = datetime.now(UTC)
+    n1 = Note(
+        platform="xiaohongshu",
+        platform_note_id="hl_only_1",
+        title="中银香港消费返现 200",
+        content="实测有效",
+        note_url="https://www.xiaohongshu.com/explore/hl_only_1",
+        first_seen_at=now,
+        last_seen_at=now,
+    )
+    n2 = Note(
+        platform="xiaohongshu",
+        platform_note_id="unrec_2",
+        title="陈年老攻略勿看",
+        content="水文",
+        note_url="https://www.xiaohongshu.com/explore/unrec_2",
+        first_seen_at=now,
+        last_seen_at=now,
+    )
+    prov = LLMProvider(
+        name="Mock HTML Report LLM",
+        provider_type="openai_compat",
+        base_url="https://mock.llm.local/v1",
+        api_key="sk-synth-html-123",
+        model="mock-chat",
+        is_active=True,
+    )
+    db_session.add_all([n1, n2, prov])
+    await db_session.commit()
+
+    class SelectiveAdapter:
+        provider_type = "openai_compat"
+        last_usage = None
+
+        async def complete(self, messages: list[dict[str, Any]], *, json_mode: bool = False) -> str:
+            return json.dumps(
+                {
+                    "executive_summary": "本期仅中银香港返现值得动手。",
+                    "key_insights": ["港卡返现门槛较低"],
+                    "user_interest_highlights": [
+                        {
+                            "title": "中银香港消费返现 200",
+                            "note_id": "hl_only_1",
+                            "note_url": "https://www.xiaohongshu.com/explore/hl_only_1",
+                            "why_relevant": "【优惠力度】返现 200 HKD｜【渠道/路径】中银香港 App｜【门槛与截止】月底前｜【时效/避坑】名额充足",
+                            "sentiment": "positive",
+                            "relevance_score": 0.95,
+                        }
+                    ],
+                    "overall_sentiment": "positive",
+                    "recommended_actions": ["打开中银香港 App 报名"],
+                },
+                ensure_ascii=False,
+            )
+
+        async def aclose(self) -> None:
+            return None
+
+    monkeypatch.setattr(llm_registry, "create", lambda *a, **kw: SelectiveAdapter())
+
+    report = await generate_report(db_session, days=7, allow_extractive_fallback=False)
+    assert "北京时间" in report.title
+    assert "UTC" not in report.title
+    assert "unrec_2" not in report.summary_markdown
+
+    smtp_srv = _LocalSmtpServer()
+    port = smtp_srv.start()
+    try:
+        ch = NotificationChannel(
+            name="Local HTML SMTP",
+            channel_type="email_smtp",
+            config_json={
+                "host": "127.0.0.1",
+                "port": port,
+                "from_addr": "radar@example.com",
+                "to_addrs": ["user@example.com"],
+                "use_tls": False,
+            },
+            enabled=True,
+        )
+        db_session.add(ch)
+        await db_session.commit()
+        await db_session.refresh(ch)
+
+        results = await dispatch_report(db_session, report, channel_ids=[ch.id], dry_run=False)
+        assert results[0]["ok"] is True
+        assert results[0]["timestamp"].endswith("+08:00")
+        assert results[0]["detail"]["preview"]["note_link_count"] == 1
+        assert "北京时间" in results[0]["detail"]["preview"]["date_beijing"]
+
+        assert len(smtp_srv.messages) == 1
+        mime_msg = email.message_from_string(
+            smtp_srv.messages[0]["raw"], policy=email.policy.default
+        )
+        assert "+0800" in mime_msg["Date"]
+        html_part = mime_msg.get_body(preferencelist=("html",))
+        assert html_part is not None
+        html_content = html_part.get_content()
+        assert "北京时间" in html_content
+        assert "优惠力度" in html_content
+        assert "https://www.xiaohongshu.com/explore/hl_only_1" in html_content
+        assert "https://www.xiaohongshu.com/explore/unrec_2" not in html_content
+        assert "Note Links" not in html_content
+        assert "## 执行摘要" not in html_content
+    finally:
+        smtp_srv.stop()
+
+    # 3. Zero-highlight payload renders clean empty state
+    empty_html = render_report_email_html(
+        NotificationPayload(
+            report_id=99,
+            title="全主题综合简报 · 2026-12-07 13:00 (北京时间)",
+            summary_markdown="## 执行摘要\n【本期无高价值新羊毛】",
+            structured_json={
+                "executive_summary": "【本期无高价值新羊毛】",
+                "key_insights": [],
+                "user_interest_highlights": [],
+                "overall_sentiment": "neutral",
+                "recommended_actions": [],
+            },
+            note_links=[],
+            created_at=datetime(2026, 12, 7, 5, 0, tzinfo=UTC),
+        )
+    )
+    assert "2026-12-07 13:00 (北京时间)" in empty_html
+    assert "本期筛选后暂无值得重点推荐的笔记" in empty_html

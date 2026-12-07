@@ -96,7 +96,7 @@ class TopicSummarizer:
         total_bytes = 0
         notes_with_images = 0
 
-        for idx, note in enumerate(notes[:30], start=1):
+        for idx, note in enumerate(notes[:80], start=1):
             if images_sent >= total_cap:
                 break
             local_entries = [
@@ -158,7 +158,7 @@ class TopicSummarizer:
 
     def format_notes_block(self, notes: Sequence[Note]) -> str:
         note_lines: list[str] = []
-        for idx, note in enumerate(notes[:30], start=1):
+        for idx, note in enumerate(notes[:80], start=1):
             excerpt = (note.content or "").strip().replace("\n", " ")[:400]
             tags = ", ".join(note.tags_json or [])
             pub_str = _fmt_local_dt(note.published_at)
@@ -391,20 +391,6 @@ class TopicSummarizer:
                     }
                 )
 
-        # Ensure at least top notes with clickable links are represented if LLM omitted highlights
-        if not repaired_highlights and notes:
-            for note in sorted(notes, key=lambda n: n.latest_heat_score, reverse=True)[:3]:
-                repaired_highlights.append(
-                    {
-                        "title": note.title or note.platform_note_id,
-                        "note_id": note.platform_note_id,
-                        "note_url": note.note_url,
-                        "why_relevant": f"Top heat score {note.latest_heat_score}",
-                        "sentiment": "neutral",
-                        "relevance_score": 0.75,
-                    }
-                )
-
         return TopicSummaryOutput(
             executive_summary=str(
                 raw_dict.get("executive_summary") or "Summary generated."
@@ -455,17 +441,7 @@ class TopicSummarizer:
                         f"- **{link_md}**（情绪：`{sentiment}`，相关度：`{score:.2f}`）：{why}"
                     )
             else:
-                lines.append("- 暂无重点推荐笔记。")
-            lines.append("")
-
-            lines.append("## 收录笔记与原始链接")
-            for idx, note in enumerate(notes, start=1):
-                title = note.title or note.platform_note_id
-                lines.append(
-                    f"{idx}. [{title}]({note.note_url}) — "
-                    f"热度 `{note.latest_heat_score}` "
-                    f"（点赞 {note.latest_likes}，收藏 {note.latest_collects}，评论 {note.latest_comments}）"
-                )
+                lines.append("- 本期暂无值得重点推荐的笔记。")
             lines.append("")
             lines.append(f"**整体情绪倾向：** `{summary.overall_sentiment}`")
             if summary.recommended_actions:
@@ -502,17 +478,7 @@ class TopicSummarizer:
                     f"- **{link_md}** (sentiment: `{sentiment}`, relevance: `{score:.2f}`): {why}"
                 )
         else:
-            lines.append("- No highlights extracted.")
-        lines.append("")
-
-        lines.append("## Included Notes & Original Links")
-        for idx, note in enumerate(notes, start=1):
-            title = note.title or note.platform_note_id
-            lines.append(
-                f"{idx}. [{title}]({note.note_url}) — "
-                f"Heat `{note.latest_heat_score}` "
-                f"(Likes {note.latest_likes}, Collects {note.latest_collects}, Comments {note.latest_comments})"
-            )
+            lines.append("- No high-value highlights for this period.")
         lines.append("")
         lines.append(f"**Overall Sentiment:** `{summary.overall_sentiment}`")
         if summary.recommended_actions:
