@@ -229,10 +229,13 @@ async def test_crawler_round_robin_staleness_db_skip_pacing_and_cooldown(
     assert run4.status == "failed"
     assert "冷却保护期" in (run4.error_message or "")
 
-    # Clear cooldown -> crawls work again
+    # Clear cooldown -> crawls work again and auto-recover credential status
     await clear_cooldown(db_session)
     run5, _, _ = await crawl_topic_by_id(db_session, topic.id, registry=reg)
     assert run5.status == "success"
+    await db_session.refresh(cred)
+    assert cred.status == "valid"
+    assert cred.last_error is None
 
 
 @pytest.mark.asyncio
@@ -452,3 +455,57 @@ async def test_llm_provider_timeout_seconds_crud_overview_and_reporting(
         json={"days": 7, "allow_extractive_fallback": True, "dry_run": True},
     )
     assert captured_timeouts == [180.0]
+
+
+@pytest.mark.asyncio
+async def test_notes_list_sorting_by_published_and_seen_timestamps(
+    api_client: AsyncClient,
+    db_session: AsyncSession,
+) -> None:
+    now = datetime.now(UTC)
+    n_mid = Note(
+        platform="xiaohongshu",
+        platform_note_id="sort_mid",
+        title="Mid",
+        content="Mid",
+        note_url="https://www.xiaohongshu.com/explore/sort_mid",
+        published_at=now - timedelta(hours=5),
+        first_seen_at=now - timedelta(hours=4),
+        last_seen_at=now - timedelta(hours=2),
+        latest_heat_score=50.0,
+    )
+    n_new = Note(
+        platform="xiaohongshu",
+        platform_note_id="sort_new",
+        title="New",
+        content="New",
+        note_url="https://www.xiaohongshu.com/explore/sort_new",
+        published_at=now - timedelta(hours=1),
+        first_seen_at=now - timedelta(hours=3),
+        last_seen_at=now - timedelta(hours=3),
+        latest_heat_score=10.0,
+    )
+    n_old_no_pub = Note(
+        platform="xiaohongshu",
+        platform_note_id="sort_nopub",
+        title="NoPub",
+        content="NoPub",
+        note_url="https://www.xiaohongshu.com/explore/sort_nopub",
+        published_at=None,
+        first_seen_at=now - timedelta(hours=6),
+        last_seen_at=now - timedelta(hours=1),
+        latest_heat_score=99.0,
+    )
+    db_session.add_all([n_mid, n_new, n_old_no_pub])
+    await db_session.commit()
+
+    async def _ids(sort_mode: str) -> list[str]:
+        resp = await api_client.get(f"/api/v1/notes?sort={sort_mode}&limit=10")
+        assert resp.status_code == 200
+        return [item["platform_note_id"] for item in resp.json()["items"]]
+
+    assert await _ids("heat") == ["sort_nopub", "sort_mid", "sort_new"]
+    assert await _ids("published_desc") == ["sort_new", "sort_mid", "sort_nopub"]
+    assert await _ids("published_asc") == ["sort_mid", "sort_new", "sort_nopub"]
+    assert await _ids("seen_desc") == ["sort_nopub", "sort_mid", "sort_new"]
+    assert await _ids("seen_asc") == ["sort_new", "sort_mid", "sort_nopub"]

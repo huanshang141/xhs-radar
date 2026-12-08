@@ -477,9 +477,9 @@ export function ReportsPage() {
           }
         />
       ) : (
-        <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
+        <div className="grid grid-cols-1 gap-6 lg:grid-cols-12 lg:items-start">
           {/* Reports List */}
-          <aside className="max-h-80 space-y-2.5 overflow-y-auto pr-0.5 lg:col-span-4 lg:max-h-none lg:overflow-visible lg:pr-0">
+          <aside className="max-h-80 space-y-2.5 overflow-y-auto pr-0.5 lg:sticky lg:top-6 lg:col-span-4 lg:max-h-[calc(100vh-3rem)] lg:overflow-y-auto lg:pr-1">
             {reports.map((report) => {
               const active = selectedReport?.id === report.id
               return (

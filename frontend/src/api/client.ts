@@ -222,7 +222,7 @@ export const api = {
     q?: string
     reported?: boolean | string
     min_heat?: number | string
-    sort?: 'heat' | 'recent'
+    sort?: 'heat' | 'recent' | 'published_desc' | 'published_asc' | 'seen_desc' | 'seen_asc'
     limit?: number
     offset?: number
   }) => request<NotesListResponse>(`/api/v1/notes${buildQuery(params ?? {})}`),

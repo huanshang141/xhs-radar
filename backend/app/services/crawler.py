@@ -91,7 +91,7 @@ async def _update_active_credential_status(
     platform: str,
     *,
     status: str,
-    error_message: str,
+    error_message: str | None = None,
 ) -> None:
     stmt = (
         select(PlatformCredential)
@@ -106,7 +106,7 @@ async def _update_active_credential_status(
     if cred is None:
         return
     cred.status = status
-    cred.last_error = str(error_message)[:1000]
+    cred.last_error = str(error_message)[:1000] if error_message else None
     cred.last_verified_at = datetime.now(UTC)
     await session.commit()
 
@@ -320,6 +320,8 @@ async def crawl_topic_by_id(
             per_keyword_lists: list[list[NormalizedNote]] = []
             search_errors: list[str] = []
             circuit_broken = False
+            live_api_succeeded = False
+            had_cred_error = False
             age_cutoff = (
                 datetime.now(UTC) - timedelta(days=int(max_note_age_days))
                 if max_note_age_days is not None and int(max_note_age_days) > 0
@@ -344,6 +346,8 @@ async def crawl_topic_by_id(
                             cred_ctx,
                             sort=topic_search_sort,
                         )
+                        if topic_mode == "live_api":
+                            live_api_succeeded = True
                         kw_filtered: list[NormalizedNote] = []
                         for note in found:
                             if not note.matched_keyword:
@@ -365,6 +369,7 @@ async def crawl_topic_by_id(
                                 error_message=str(exc),
                             )
                         search_errors.append(f"keyword={kw!r}: {exc}")
+                        had_cred_error = True
                         circuit_broken = True
                         break
                     except ConnectorRateLimitError as exc:
@@ -382,6 +387,7 @@ async def crawl_topic_by_id(
                                     str(exc),
                                 )
                         search_errors.append(f"keyword={kw!r}: {exc}")
+                        had_cred_error = True
                         circuit_broken = True
                         break
                     except Exception as exc:
@@ -494,6 +500,7 @@ async def crawl_topic_by_id(
                                 )
                             skipped_detail += 1
                             detail_errors.append(f"{nid}: {exc}")
+                            had_cred_error = True
                             break
                         except ConnectorRateLimitError as exc:
                             async with _db_write_lock:
@@ -511,6 +518,7 @@ async def crawl_topic_by_id(
                                     )
                             skipped_detail += 1
                             detail_errors.append(f"{nid}: {exc}")
+                            had_cred_error = True
                             break
                         except Exception as exc:
                             skipped_detail += 1
@@ -550,6 +558,9 @@ async def crawl_topic_by_id(
                     capped_detail,
                     detail_budget,
                     skipped_stale,
+                    circuit_broken,
+                    live_api_succeeded,
+                    had_cred_error,
                 )
             finally:
                 if topic_mode == "live_api":
@@ -566,6 +577,9 @@ async def crawl_topic_by_id(
                     capped_detail,
                     detail_budget,
                     skipped_stale,
+                    circuit_broken,
+                    live_api_succeeded,
+                    had_cred_error,
                 ) = await _execute_crawl_io()
         else:
             (
@@ -577,6 +591,9 @@ async def crawl_topic_by_id(
                 capped_detail,
                 detail_budget,
                 skipped_stale,
+                circuit_broken,
+                live_api_succeeded,
+                had_cred_error,
             ) = await _execute_crawl_io()
 
         if not kept_occurrences and search_errors:
@@ -637,6 +654,29 @@ async def crawl_topic_by_id(
             run_row.finished_at = finished_at
 
             topic_row.last_run_at = finished_at
+
+            if (
+                topic_mode == "live_api"
+                and live_api_succeeded
+                and not circuit_broken
+                and not had_cred_error
+            ):
+                active_cred_stmt = (
+                    select(PlatformCredential)
+                    .where(
+                        PlatformCredential.platform == topic_platform,
+                        PlatformCredential.is_active.is_(True),
+                    )
+                    .order_by(PlatformCredential.id.desc())
+                    .limit(1)
+                )
+                active_cred = (await session.execute(active_cred_stmt)).scalar_one_or_none()
+                if active_cred is not None and (
+                    active_cred.status != "valid" or active_cred.last_error is not None
+                ):
+                    active_cred.status = "valid"
+                    active_cred.last_error = None
+                    active_cred.last_verified_at = finished_at
 
             await session.commit()
             await session.refresh(run_row)

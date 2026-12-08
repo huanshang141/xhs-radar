@@ -2535,9 +2535,19 @@ function RiskControlTab() {
               })}
             </p>
           )}
-          {data?.last_trigger_reason && (
-            <p className="text-xs text-slate-600">
+          {data?.cooldown_active && data.last_trigger_reason && (
+            <p className="text-xs text-amber-800">
               {t('risk.cooldownReason', { reason: data.last_trigger_reason })}
+            </p>
+          )}
+          {!data?.cooldown_active && data?.last_trigger_reason && (
+            <p className="text-xs text-slate-500">
+              {data.last_trigger_at
+                ? t('risk.lastTriggerRecord', {
+                    time: formatDateTime(data.last_trigger_at, locale),
+                    reason: data.last_trigger_reason,
+                  })
+                : t('risk.lastTriggerRecordNoTime', { reason: data.last_trigger_reason })}
             </p>
           )}
         </div>

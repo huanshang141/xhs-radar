@@ -375,9 +375,11 @@ export function TrendsPage() {
                   <div className="flex items-center gap-2.5">
                     <span
                       className={`rounded-full px-2.5 py-0.5 text-xs font-semibold tabular-nums ${
-                        note.heat_delta >= 0
-                          ? 'bg-emerald-50 text-emerald-700'
-                          : 'bg-rose-50 text-rose-700'
+                        note.heat_delta > 0
+                          ? 'bg-rose-50 text-rose-700'
+                          : note.heat_delta < 0
+                            ? 'bg-emerald-50 text-emerald-700'
+                            : 'bg-slate-100 text-slate-600'
                       }`}
                     >
                       {note.heat_delta >= 0 ? '+' : ''}

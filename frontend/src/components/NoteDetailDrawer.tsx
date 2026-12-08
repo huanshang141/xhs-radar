@@ -148,7 +148,15 @@ export function NoteDetailDrawer({
               <p className="mt-1 text-lg font-bold text-[#0F172A] tabular-nums">
                 {formatHeat(note.latest_heat_score, locale)}
               </p>
-              <p className="text-[11px] font-medium text-slate-600 tabular-nums">
+              <p
+                className={`text-[11px] font-medium tabular-nums ${
+                  note.heat_delta > 0
+                    ? 'text-rose-700'
+                    : note.heat_delta < 0
+                      ? 'text-emerald-700'
+                      : 'text-slate-600'
+                }`}
+              >
                 {note.heat_delta >= 0 ? '+' : ''}
                 {formatHeat(note.heat_delta, locale)} {t('noteDrawer.deltaSuffix')}
               </p>

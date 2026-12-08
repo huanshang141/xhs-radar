@@ -39,7 +39,14 @@ async def list_notes(
     q: OptionalQueryStr = None,
     reported: OptionalQueryBool = None,
     min_heat: OptionalQueryFloat = None,
-    sort: Literal["heat", "recent"] = Query(default="heat"),
+    sort: Literal[
+        "heat",
+        "recent",
+        "published_desc",
+        "published_asc",
+        "seen_desc",
+        "seen_asc",
+    ] = Query(default="heat"),
     limit: int = Query(default=50, ge=1, le=200),
     offset: int = Query(default=0, ge=0),
     session: AsyncSession = Depends(get_db),
@@ -76,10 +83,30 @@ async def list_notes(
     count_stmt = select(func.count()).select_from(base_stmt.subquery())
     total = int((await session.execute(count_stmt)).scalar() or 0)
 
-    if sort == "recent":
+    if sort == "published_desc":
+        ordered_stmt = base_stmt.order_by(
+            Note.published_at.is_(None),
+            Note.published_at.desc(),
+            Note.last_seen_at.desc(),
+            Note.id.desc(),
+        )
+    elif sort == "published_asc":
+        ordered_stmt = base_stmt.order_by(
+            Note.published_at.is_(None),
+            Note.published_at.asc(),
+            Note.last_seen_at.asc(),
+            Note.id.asc(),
+        )
+    elif sort in ("recent", "seen_desc"):
         ordered_stmt = base_stmt.order_by(Note.last_seen_at.desc(), Note.id.desc())
+    elif sort == "seen_asc":
+        ordered_stmt = base_stmt.order_by(Note.last_seen_at.asc(), Note.id.asc())
     else:
-        ordered_stmt = base_stmt.order_by(Note.latest_heat_score.desc(), Note.last_seen_at.desc())
+        ordered_stmt = base_stmt.order_by(
+            Note.latest_heat_score.desc(),
+            Note.last_seen_at.desc(),
+            Note.id.desc(),
+        )
 
     rows = list(
         (await session.execute(ordered_stmt.offset(offset).limit(limit))).scalars().all()

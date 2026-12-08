@@ -1,5 +1,8 @@
 import { useCallback, useEffect, useState } from 'react'
 import {
+  ArrowDown,
+  ArrowUp,
+  ArrowUpDown,
   Bookmark,
   ChevronLeft,
   ChevronRight,
@@ -36,8 +39,43 @@ export function NotesPage() {
   const [topicId, setTopicId] = useState<string>('')
   const [reported, setReported] = useState<string>('')
   const [minHeat, setMinHeat] = useState<string>('')
-  const [sort, setSort] = useState<'heat' | 'recent'>('heat')
+  const [sort, setSort] = useState<
+    'heat' | 'published_desc' | 'published_asc' | 'seen_desc' | 'seen_asc'
+  >('heat')
   const [offset, setOffset] = useState(0)
+
+  const cycleColumnSort = (col: 'published' | 'seen') => {
+    setOffset(0)
+    if (col === 'published') {
+      setSort((prev) =>
+        prev === 'published_desc'
+          ? 'published_asc'
+          : prev === 'published_asc'
+            ? 'heat'
+            : 'published_desc',
+      )
+      return
+    }
+    setSort((prev) =>
+      prev === 'seen_desc' ? 'seen_asc' : prev === 'seen_asc' ? 'heat' : 'seen_desc',
+    )
+  }
+
+  const getSortHint = (col: 'published' | 'seen') => {
+    const descKey = col === 'published' ? 'published_desc' : 'seen_desc'
+    const ascKey = col === 'published' ? 'published_asc' : 'seen_asc'
+    if (sort === descKey) return t('notes.sortHintDesc')
+    if (sort === ascKey) return t('notes.sortHintAsc')
+    return t('notes.sortHintDefault')
+  }
+
+  const renderSortIcon = (col: 'published' | 'seen') => {
+    const descKey = col === 'published' ? 'published_desc' : 'seen_desc'
+    const ascKey = col === 'published' ? 'published_asc' : 'seen_asc'
+    if (sort === descKey) return <ArrowDown className="h-3.5 w-3.5 text-[#FF2442]" />
+    if (sort === ascKey) return <ArrowUp className="h-3.5 w-3.5 text-[#FF2442]" />
+    return <ArrowUpDown className="h-3.5 w-3.5 text-slate-400" />
+  }
 
   const [selectedNote, setSelectedNote] = useState<NoteOut | null>(null)
 
@@ -93,7 +131,7 @@ export function NotesPage() {
 
       {/* Filters Toolbar */}
       <div className="grid grid-cols-2 gap-2.5 rounded-xl border border-[#E2E8F0] bg-white p-3.5 shadow-sm sm:gap-3 sm:p-4 lg:grid-cols-12">
-        <div className="relative col-span-2 lg:col-span-4">
+        <div className="relative col-span-2 lg:col-span-5">
           <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
           <input
             type="text"
@@ -104,7 +142,7 @@ export function NotesPage() {
           />
         </div>
 
-        <div className="lg:col-span-2">
+        <div className="lg:col-span-3">
           <Select
             ariaLabel={t('notes.filterTopic')}
             value={topicId}
@@ -150,22 +188,6 @@ export function NotesPage() {
             className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm tabular-nums"
           />
         </div>
-
-        <div className="lg:col-span-2">
-          <Select
-            ariaLabel={t('notes.sortAria')}
-            value={sort}
-            onChange={(val) => {
-              setSort(val as 'heat' | 'recent')
-              setOffset(0)
-            }}
-            className="w-full"
-            options={[
-              { value: 'heat', label: t('notes.sortHeat') },
-              { value: 'recent', label: t('notes.sortRecent') },
-            ]}
-          />
-        </div>
       </div>
 
       {error && (
@@ -192,15 +214,59 @@ export function NotesPage() {
           <div className="hidden overflow-hidden rounded-xl border border-[#E2E8F0] bg-white shadow-sm md:block">
             <div className="overflow-x-auto">
               <table className="min-w-full divide-y divide-slate-200 text-sm">
-                <thead className="bg-slate-50 text-left text-xs font-semibold uppercase tracking-wider text-slate-500">
+                <thead className="bg-slate-50 text-center text-xs font-semibold uppercase tracking-wider text-slate-500">
                   <tr>
-                    <th className="px-5 py-3">{t('notes.colNote')}</th>
-                    <th className="px-4 py-3 text-right">{t('notes.colEngagement')}</th>
-                    <th className="px-4 py-3 text-right">{t('notes.colHeatDelta')}</th>
-                    <th className="px-4 py-3">{t('notes.colStatus')}</th>
-                    <th className="px-4 py-3 text-right">{t('notes.colPublished')}</th>
-                    <th className="px-4 py-3 text-right">{t('notes.colSeen')}</th>
-                    <th className="px-5 py-3 text-right">{t('notes.colActions')}</th>
+                    <th className="px-5 py-3 text-center">{t('notes.colNote')}</th>
+                    <th className="px-4 py-3 text-center">{t('notes.colEngagement')}</th>
+                    <th className="px-4 py-3 text-center">{t('notes.colHeatDelta')}</th>
+                    <th className="px-4 py-3 text-center">{t('notes.colStatus')}</th>
+                    <th
+                      className="px-4 py-3 text-center"
+                      aria-sort={
+                        sort === 'published_desc'
+                          ? 'descending'
+                          : sort === 'published_asc'
+                            ? 'ascending'
+                            : 'none'
+                      }
+                    >
+                      <button
+                        type="button"
+                        onClick={() => cycleColumnSort('published')}
+                        title={getSortHint('published')}
+                        className={`inline-flex items-center justify-center gap-1 transition hover:text-slate-900 ${
+                          sort === 'published_desc' || sort === 'published_asc'
+                            ? 'text-[#FF2442]'
+                            : ''
+                        }`}
+                      >
+                        <span>{t('notes.colPublished')}</span>
+                        {renderSortIcon('published')}
+                      </button>
+                    </th>
+                    <th
+                      className="px-4 py-3 text-center"
+                      aria-sort={
+                        sort === 'seen_desc'
+                          ? 'descending'
+                          : sort === 'seen_asc'
+                            ? 'ascending'
+                            : 'none'
+                      }
+                    >
+                      <button
+                        type="button"
+                        onClick={() => cycleColumnSort('seen')}
+                        title={getSortHint('seen')}
+                        className={`inline-flex items-center justify-center gap-1 transition hover:text-slate-900 ${
+                          sort === 'seen_desc' || sort === 'seen_asc' ? 'text-[#FF2442]' : ''
+                        }`}
+                      >
+                        <span>{t('notes.colSeen')}</span>
+                        {renderSortIcon('seen')}
+                      </button>
+                    </th>
+                    <th className="px-5 py-3 text-center">{t('notes.colActions')}</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
@@ -266,9 +332,9 @@ export function NotesPage() {
                           <span
                             className={`inline-block rounded-full px-2 py-0.5 text-[11px] font-medium ${
                               note.heat_delta > 0
-                                ? 'bg-emerald-50 text-emerald-700'
+                                ? 'bg-rose-50 text-rose-700'
                                 : note.heat_delta < 0
-                                  ? 'bg-rose-50 text-rose-700'
+                                  ? 'bg-emerald-50 text-emerald-700'
                                   : 'bg-slate-100 text-slate-600'
                             }`}
                           >
@@ -317,6 +383,36 @@ export function NotesPage() {
                 </tbody>
               </table>
             </div>
+          </div>
+
+          {/* Mobile Sort Bar (< 768px) */}
+          <div className="flex items-center gap-2 md:hidden">
+            <button
+              type="button"
+              onClick={() => cycleColumnSort('published')}
+              title={getSortHint('published')}
+              className={`inline-flex items-center gap-1 rounded-lg border px-3 py-1.5 text-xs font-medium transition ${
+                sort === 'published_desc' || sort === 'published_asc'
+                  ? 'border-[#FF2442] bg-[#FFF1F2] text-[#FF2442]'
+                  : 'border-slate-200 bg-white text-slate-600'
+              }`}
+            >
+              <span>{t('notes.colPublished')}</span>
+              {renderSortIcon('published')}
+            </button>
+            <button
+              type="button"
+              onClick={() => cycleColumnSort('seen')}
+              title={getSortHint('seen')}
+              className={`inline-flex items-center gap-1 rounded-lg border px-3 py-1.5 text-xs font-medium transition ${
+                sort === 'seen_desc' || sort === 'seen_asc'
+                  ? 'border-[#FF2442] bg-[#FFF1F2] text-[#FF2442]'
+                  : 'border-slate-200 bg-white text-slate-600'
+              }`}
+            >
+              <span>{t('notes.colSeen')}</span>
+              {renderSortIcon('seen')}
+            </button>
           </div>
 
           {/* Mobile Cards (< 768px) */}
@@ -369,7 +465,15 @@ export function NotesPage() {
                   </div>
                   <div>
                     <span className="block text-slate-400">{t('notes.delta')}</span>
-                    <strong className="text-emerald-700">
+                    <strong
+                      className={
+                        note.heat_delta > 0
+                          ? 'text-rose-700'
+                          : note.heat_delta < 0
+                            ? 'text-emerald-700'
+                            : 'text-slate-600'
+                      }
+                    >
                       {note.heat_delta > 0 ? '+' : ''}
                       {formatHeat(note.heat_delta, locale)}
                     </strong>
