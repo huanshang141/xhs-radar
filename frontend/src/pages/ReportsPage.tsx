@@ -595,6 +595,11 @@ export function ReportsPage() {
                             })}
                           </span>
                         )}
+                        {analysisMeta.degraded_text_only && (
+                          <span className="rounded bg-amber-100 px-2 py-0.5 font-medium text-amber-800">
+                            {t('reports.degradedTextOnlyBadge')}
+                          </span>
+                        )}
                       </div>
                     )}
 

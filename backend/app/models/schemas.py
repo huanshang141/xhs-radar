@@ -143,6 +143,16 @@ class HealthResponse(APIModel):
     version: str
 
 
+class SystemAlertOut(APIModel):
+    id: str
+    severity: Literal["error", "warning"]
+    category: str
+    title: str
+    message: str
+    action_path: str
+    occurred_at: datetime
+
+
 # ---------------------------------------------------------------------------
 # Topics & Crawl Runs
 # ---------------------------------------------------------------------------

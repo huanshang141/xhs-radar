@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react'
-import { NavLink, Outlet, useLocation } from 'react-router-dom'
+import { Link, NavLink, Outlet, useLocation } from 'react-router-dom'
 import {
   Activity,
+  AlertTriangle,
   CalendarClock,
   FileBarChart2,
   Flame,
@@ -17,7 +18,7 @@ import {
 import { api } from '../api/client'
 import { useI18n } from '../i18n/I18nContext'
 import type { TranslationKey } from '../i18n/zh-CN'
-import type { HealthOut } from '../types/api'
+import type { HealthOut, SystemAlertOut } from '../types/api'
 
 const NAV_ITEMS: Array<{
   to: string
@@ -39,6 +40,8 @@ export function Layout() {
   const [mobileOpen, setMobileOpen] = useState(false)
   const [health, setHealth] = useState<HealthOut | null>(null)
   const [healthError, setHealthError] = useState(false)
+  const [alerts, setAlerts] = useState<SystemAlertOut[]>([])
+  const [dismissedAlertIds, setDismissedAlertIds] = useState<Record<string, boolean>>({})
   const location = useLocation()
 
   useEffect(() => {
@@ -79,6 +82,26 @@ export function Layout() {
       window.clearInterval(timer)
     }
   }, [])
+
+  useEffect(() => {
+    let active = true
+    const fetchAlerts = async () => {
+      try {
+        const res = await api.getSystemAlerts()
+        if (active) setAlerts(res)
+      } catch {
+        // Ignore transient alert polling errors
+      }
+    }
+    void fetchAlerts()
+    const timer = window.setInterval(fetchAlerts, 60000)
+    return () => {
+      active = false
+      window.clearInterval(timer)
+    }
+  }, [])
+
+  const visibleAlerts = alerts.filter((a) => !dismissedAlertIds[a.id])
 
   const LanguageToggle = ({ compact = false }: { compact?: boolean }) => (
     <div
@@ -273,6 +296,57 @@ export function Layout() {
       {/* Main Content */}
       <main className="min-w-0 lg:pl-[240px]">
         <div className="mx-auto max-w-7xl px-3.5 py-5 sm:px-6 sm:py-6 lg:px-8">
+          {visibleAlerts.length > 0 && (
+            <div className="mb-4 space-y-2">
+              {visibleAlerts.map((alert) => {
+                const isErr = alert.severity === 'error'
+                return (
+                  <div
+                    key={alert.id}
+                    className={`flex items-start justify-between gap-3 rounded-xl border px-4 py-3 text-xs shadow-sm ${
+                      isErr
+                        ? 'border-rose-200 bg-rose-50 text-rose-900'
+                        : 'border-amber-200 bg-amber-50 text-amber-900'
+                    }`}
+                  >
+                    <div className="flex min-w-0 items-start gap-2.5">
+                      <AlertTriangle
+                        className={`mt-0.5 h-4 w-4 shrink-0 ${
+                          isErr ? 'text-rose-600' : 'text-amber-600'
+                        }`}
+                      />
+                      <div className="min-w-0">
+                        <p className="font-semibold">{alert.title}</p>
+                        <p className="mt-0.5 break-words opacity-90">{alert.message}</p>
+                      </div>
+                    </div>
+                    <div className="flex shrink-0 items-center gap-2">
+                      <Link
+                        to={alert.action_path}
+                        className={`rounded-lg border px-2.5 py-1 font-semibold transition ${
+                          isErr
+                            ? 'border-rose-300 bg-white text-rose-700 hover:bg-rose-100'
+                            : 'border-amber-300 bg-white text-amber-800 hover:bg-amber-100'
+                        }`}
+                      >
+                        {t('alerts.inspect')}
+                      </Link>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setDismissedAlertIds((prev) => ({ ...prev, [alert.id]: true }))
+                        }
+                        className="rounded p-1 opacity-60 hover:opacity-100"
+                        aria-label={t('alerts.dismiss')}
+                      >
+                        <X className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                )
+              })}
+            </div>
+          )}
           <Outlet />
         </div>
       </main>

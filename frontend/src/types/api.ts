@@ -327,8 +327,11 @@ export interface UserInterestHighlight {
 export interface ReportAnalysisMeta {
   include_images_requested?: boolean
   images_sent_count?: number
+  images_resized_count?: number
   images_total_bytes?: number
   notes_with_images_count?: number
+  degraded_text_only?: boolean
+  degraded_reason?: string
   llm_usage?: {
     prompt_tokens?: number
     completion_tokens?: number
@@ -712,4 +715,14 @@ export interface ConfigImportResultOut {
   applied_sections: ConfigSectionName[]
   summary: Record<string, ConfigImportSectionCounts>
   warnings: string[]
+}
+
+export interface SystemAlertOut {
+  id: string
+  severity: 'error' | 'warning'
+  category: string
+  title: string
+  message: string
+  action_path: string
+  occurred_at: string
 }

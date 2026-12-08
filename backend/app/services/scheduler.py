@@ -10,6 +10,7 @@ from zoneinfo import ZoneInfo
 
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from apscheduler.triggers.cron import CronTrigger
+from apscheduler.triggers.date import DateTrigger
 from apscheduler.triggers.interval import IntervalTrigger
 from croniter import croniter
 from sqlalchemy import select
@@ -17,13 +18,24 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 import app.db as db_module
 from app.config import get_settings
+from app.llm.base import LLMError
 from app.models.entities import ScheduleJob, Topic
+from app.services.alerts import send_system_alert
 from app.services.crawler import crawl_topic_by_id
 from app.services.cron_utils import compute_cron_next_utc
 from app.services.reporting import NoCandidateNotesError, generate_report
 from app.services.risk_control import get_risk_control_settings
 
 logger = logging.getLogger(__name__)
+
+
+def _is_transient_job_error(exc: Exception) -> bool:
+    """Return True if a failed scheduled job error is transient and worth a delayed retry."""
+    if isinstance(exc, (TimeoutError, ConnectionError)):
+        return True
+    if isinstance(exc, LLMError):
+        return exc.status_code is None or exc.status_code >= 500 or exc.status_code == 429
+    return False
 
 
 def compute_next_run_time(topic: Topic, now: datetime | None = None) -> datetime | None:
@@ -363,6 +375,16 @@ class SchedulerService:
                                 "dispatch_status": report.dispatch_status,
                             }
                         )
+                        if report.dispatch_status in ("failed", "partial_failed"):
+                            with contextlib.suppress(Exception):
+                                await send_system_alert(
+                                    session,
+                                    alert_key=f"dispatch_failed:{report.id}",
+                                    title=f"报告推送失败：{report.title}",
+                                    message="定时报告已生成，但推送到部分或全部通知渠道失败，请检查邮件/Webhook 配置。",
+                                    severity="warning",
+                                    cooldown_minutes=60,
+                                )
                     except NoCandidateNotesError as exc:
                         job.last_status = "skipped"
                         job.last_error = str(exc)
@@ -437,12 +459,49 @@ class SchedulerService:
         await session.refresh(job)
         return detail
 
-    async def _run_schedule_job_callback(self, job_id: int) -> None:
+    async def _run_schedule_job_callback(
+        self,
+        job_id: int,
+        *,
+        retry_attempt: int = 0,
+    ) -> None:
         try:
             async with db_module.AsyncSessionLocal() as session:
                 await self.execute_schedule_job(session, job_id, trigger_type="scheduled")
         except Exception as exc:
-            logger.exception("Scheduled job %s failed: %s", job_id, exc)
+            logger.exception("Scheduled job %s failed (attempt=%s): %s", job_id, retry_attempt, exc)
+            if _is_transient_job_error(exc) and retry_attempt < 1 and self._scheduler is not None:
+                retry_at = datetime.now(UTC) + timedelta(minutes=5)
+                try:
+                    self._scheduler.add_job(
+                        self._run_schedule_job_callback,
+                        trigger=DateTrigger(run_date=retry_at, timezone=UTC),
+                        id=f"schedule_job_{job_id}_retry",
+                        args=[job_id],
+                        kwargs={"retry_attempt": retry_attempt + 1},
+                        replace_existing=True,
+                        coalesce=True,
+                        max_instances=1,
+                    )
+                    logger.info("Scheduled delayed retry for job %s at %s", job_id, retry_at.isoformat())
+                    return
+                except Exception:
+                    logger.exception("Failed to schedule delayed retry for job %s", job_id)
+
+            try:
+                async with db_module.AsyncSessionLocal() as alert_session:
+                    job_row = await alert_session.get(ScheduleJob, job_id)
+                    job_name = job_row.name if job_row is not None else f"#{job_id}"
+                    await send_system_alert(
+                        alert_session,
+                        alert_key=f"schedule_failed:{job_id}",
+                        title=f"定时任务执行失败：{job_name}",
+                        message=f"定时任务「{job_name}」执行失败：{str(exc)[:300]}",
+                        severity="error",
+                        cooldown_minutes=60,
+                    )
+            except Exception:
+                logger.exception("Failed to send failure alert for job %s", job_id)
 
     async def _run_scheduled_crawl(self, topic_id: int) -> None:
         try:

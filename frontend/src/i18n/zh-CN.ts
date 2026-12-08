@@ -744,6 +744,11 @@ export const zhCN = {
   'backup.toastDryOk': '预演校验完成，未写入数据库',
   'backup.toastImportOk': '配置导入完成',
   'backup.toastInvalidJson': 'JSON 格式无效，请检查后重试',
+
+  // System Alerts & Resilience
+  'alerts.inspect': '前往处理',
+  'alerts.dismiss': '忽略提示',
+  'reports.degradedTextOnlyBadge': '多模态超限已自动降级为纯文本',
 } as const
 
 export type TranslationKey = keyof typeof zhCN

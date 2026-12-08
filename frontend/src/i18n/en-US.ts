@@ -746,4 +746,9 @@ export const enUS: Record<TranslationKey, string> = {
   'backup.toastDryOk': 'Dry-run validation completed (no DB changes)',
   'backup.toastImportOk': 'Configuration imported',
   'backup.toastInvalidJson': 'Invalid JSON format',
+
+  // System Alerts & Resilience
+  'alerts.inspect': 'Inspect',
+  'alerts.dismiss': 'Dismiss',
+  'reports.degradedTextOnlyBadge': 'Auto-degraded to text-only',
 }

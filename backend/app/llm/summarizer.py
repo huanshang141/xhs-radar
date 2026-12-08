@@ -58,6 +58,25 @@ def extract_json_payload(raw_text: str) -> dict[str, Any]:
 _SHANGHAI_TZ = ZoneInfo("Asia/Shanghai")
 logger = logging.getLogger(__name__)
 
+_IMAGE_OR_PAYLOAD_TOKENS = (
+    "image",
+    "pixel",
+    "too large",
+    "payload",
+    "content[",
+    "request entity",
+    "不支持图片",
+    "vision",
+    "multimodal",
+)
+
+
+def _is_image_or_payload_400(exc: LLMError) -> bool:
+    if exc.status_code not in (400, 413):
+        return False
+    msg_lower = str(exc).lower()
+    return any(tok in msg_lower for tok in _IMAGE_OR_PAYLOAD_TOKENS)
+
 
 def _fmt_local_dt(dt: Any) -> str:
     if dt is None:
@@ -557,7 +576,73 @@ class TopicSummarizer:
             parsed = extract_json_payload(raw_reply)
             summary = self._repair_output(parsed, notes)
             self.last_analysis_meta["llm_usage"] = getattr(adapter, "last_usage", None)
+            self.last_analysis_meta.setdefault("degraded_text_only", False)
             return summary, self.render_markdown(topic_name, summary, notes, locale=locale)
+        except LLMError as exc:
+            if (
+                include_images
+                and int(self.last_analysis_meta.get("images_sent_count", 0)) > 0
+                and _is_image_or_payload_400(exc)
+            ):
+                logger.warning(
+                    "Multimodal LLM call rejected (%s); auto-degrading to text-only summary",
+                    exc,
+                )
+                text_only_messages = self.build_messages(
+                    topic_name,
+                    notes,
+                    system_prompt=system_prompt,
+                    user_prompt_template=user_prompt_template,
+                    topic_custom_prompt=topic_custom_prompt,
+                    custom_prompt_override=custom_prompt_override,
+                    keywords=keywords,
+                    period_days=period_days,
+                    include_images=False,
+                )
+                try:
+                    raw_reply = await adapter.complete(text_only_messages, json_mode=True)
+                    parsed = extract_json_payload(raw_reply)
+                    summary = self._repair_output(parsed, notes)
+                    self.last_analysis_meta["llm_usage"] = getattr(adapter, "last_usage", None)
+                    self.last_analysis_meta["degraded_text_only"] = True
+                    self.last_analysis_meta["degraded_reason"] = str(exc)[:300]
+                    md = self.render_markdown(topic_name, summary, notes, locale=locale)
+                    notice = (
+                        "> **提示**：多模态原图请求触发接口限制，本次报告已自动降级为纯文本摘要模式。"
+                        if locale != "en-US"
+                        else "> **Note**: Multimodal image input hit a provider limit; this report automatically degraded to text-only mode."
+                    )
+                    return summary, f"{notice}\n\n{md}"
+                except Exception as fallback_exc:
+                    if allow_extractive_fallback:
+                        self.last_analysis_meta = {
+                            "include_images_requested": include_images,
+                            "images_sent_count": 0,
+                            "images_resized_count": 0,
+                            "images_total_bytes": 0,
+                            "notes_with_images_count": 0,
+                            "llm_usage": None,
+                            "degraded_text_only": False,
+                        }
+                        summary = self.extractive_fallback_summary(topic_name, notes, locale=locale)
+                        return summary, self.render_markdown(topic_name, summary, notes, locale=locale)
+                    if isinstance(fallback_exc, LLMError):
+                        raise
+                    raise LLMError(f"Failed to parse structured LLM summary: {fallback_exc}") from fallback_exc
+
+            if allow_extractive_fallback:
+                self.last_analysis_meta = {
+                    "include_images_requested": include_images,
+                    "images_sent_count": 0,
+                    "images_resized_count": 0,
+                    "images_total_bytes": 0,
+                    "notes_with_images_count": 0,
+                    "llm_usage": None,
+                    "degraded_text_only": False,
+                }
+                summary = self.extractive_fallback_summary(topic_name, notes, locale=locale)
+                return summary, self.render_markdown(topic_name, summary, notes, locale=locale)
+            raise
         except Exception as exc:
             if allow_extractive_fallback:
                 self.last_analysis_meta = {
@@ -567,9 +652,8 @@ class TopicSummarizer:
                     "images_total_bytes": 0,
                     "notes_with_images_count": 0,
                     "llm_usage": None,
+                    "degraded_text_only": False,
                 }
                 summary = self.extractive_fallback_summary(topic_name, notes, locale=locale)
                 return summary, self.render_markdown(topic_name, summary, notes, locale=locale)
-            if isinstance(exc, LLMError):
-                raise
             raise LLMError(f"Failed to parse structured LLM summary: {exc}") from exc

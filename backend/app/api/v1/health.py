@@ -22,9 +22,11 @@ from app.models.schemas import (
     LLMProviderOut,
     OverviewResponse,
     PlatformCredentialOut,
+    SystemAlertOut,
     mask_cookie_preview,
     mask_secret,
 )
+from app.services.alerts import get_active_system_alerts
 from app.services.scheduler import scheduler_service
 from app.services.trends import ensure_utc, load_note_topic_map, note_to_schema
 
@@ -45,6 +47,12 @@ async def healthz() -> HealthResponse:
         scheduler=scheduler_service.status_str(),
         version=settings.APP_VERSION,
     )
+
+
+@router.get("/api/v1/alerts", response_model=list[SystemAlertOut], tags=["health"])
+async def list_system_alerts(session: AsyncSession = Depends(get_db)) -> list[SystemAlertOut]:
+    rows = await get_active_system_alerts(session)
+    return [SystemAlertOut(**row) for row in rows]
 
 
 @router.get("/api/v1/overview", response_model=OverviewResponse, tags=["overview"])

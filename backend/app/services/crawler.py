@@ -368,6 +368,17 @@ async def crawl_topic_by_id(
                                 status="expired",
                                 error_message=str(exc),
                             )
+                            with contextlib.suppress(Exception):
+                                from app.services.alerts import send_system_alert
+
+                                await send_system_alert(
+                                    session,
+                                    alert_key=f"cred_expired:{topic_platform}",
+                                    title="小红书凭证已失效",
+                                    message=f"主题 #{topic_id} 采集时检测到凭证失效：{exc}",
+                                    severity="error",
+                                    cooldown_minutes=60,
+                                )
                         search_errors.append(f"keyword={kw!r}: {exc}")
                         had_cred_error = True
                         circuit_broken = True
@@ -385,6 +396,17 @@ async def crawl_topic_by_id(
                                     session,
                                     int(risk_cfg["rate_limit_cooldown_minutes"]),
                                     str(exc),
+                                )
+                            with contextlib.suppress(Exception):
+                                from app.services.alerts import send_system_alert
+
+                                await send_system_alert(
+                                    session,
+                                    alert_key=f"rate_limit:{topic_platform}",
+                                    title="小红书触发风控限流",
+                                    message=f"主题 #{topic_id} 触发风控限流：{exc}",
+                                    severity="warning",
+                                    cooldown_minutes=120,
                                 )
                         search_errors.append(f"keyword={kw!r}: {exc}")
                         had_cred_error = True
@@ -498,6 +520,17 @@ async def crawl_topic_by_id(
                                     status="expired",
                                     error_message=str(exc),
                                 )
+                                with contextlib.suppress(Exception):
+                                    from app.services.alerts import send_system_alert
+
+                                    await send_system_alert(
+                                        session,
+                                        alert_key=f"cred_expired:{topic_platform}",
+                                        title="小红书凭证已失效",
+                                        message=f"主题 #{topic_id} 拉取详情时凭证失效：{exc}",
+                                        severity="error",
+                                        cooldown_minutes=60,
+                                    )
                             skipped_detail += 1
                             detail_errors.append(f"{nid}: {exc}")
                             had_cred_error = True
@@ -515,6 +548,17 @@ async def crawl_topic_by_id(
                                         session,
                                         int(risk_cfg["rate_limit_cooldown_minutes"]),
                                         str(exc),
+                                    )
+                                with contextlib.suppress(Exception):
+                                    from app.services.alerts import send_system_alert
+
+                                    await send_system_alert(
+                                        session,
+                                        alert_key=f"rate_limit:{topic_platform}",
+                                        title="小红书触发风控限流",
+                                        message=f"主题 #{topic_id} 拉取详情时触发风控限流：{exc}",
+                                        severity="warning",
+                                        cooldown_minutes=120,
                                     )
                             skipped_detail += 1
                             detail_errors.append(f"{nid}: {exc}")

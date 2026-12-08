@@ -33,6 +33,7 @@ import type {
   PlatformCredentialOut,
   PromptPreviewRequest,
   PromptPreviewResponse,
+  SystemAlertOut,
   PromptSettingsOut,
   PromptSettingsUpdate,
   PromptVersionOut,
@@ -145,6 +146,7 @@ function buildQuery(params: Record<string, string | number | boolean | null | un
 export const api = {
   // Health & Overview
   getHealth: () => request<HealthOut>('/healthz'),
+  getSystemAlerts: () => request<SystemAlertOut[]>('/api/v1/alerts'),
   getOverview: () => request<OverviewOut>('/api/v1/overview'),
 
   // Topics & Crawl Runs
