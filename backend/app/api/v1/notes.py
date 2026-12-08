@@ -116,6 +116,30 @@ async def list_notes(
     return NotesListResponse(items=items, total=total, limit=limit, offset=offset)
 
 
+@router.get("/by-platform/{platform_note_id}", response_model=NoteDetailResponse)
+async def get_note_detail_by_platform_id(
+    platform_note_id: str,
+    platform: str = Query(default="xiaohongshu"),
+    session: AsyncSession = Depends(get_db),
+) -> NoteDetailResponse:
+    stmt = (
+        select(Note)
+        .where(
+            Note.platform == platform,
+            Note.platform_note_id == platform_note_id,
+        )
+        .order_by(Note.id.desc())
+        .limit(1)
+    )
+    note = (await session.execute(stmt)).scalar_one_or_none()
+    if note is None:
+        raise HTTPException(
+            status_code=404,
+            detail=f"Note {platform}:{platform_note_id} not found",
+        )
+    return await get_note_detail(note.id, session=session)
+
+
 @router.get("/{note_id}", response_model=NoteDetailResponse)
 async def get_note_detail(
     note_id: int,

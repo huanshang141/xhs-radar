@@ -6,6 +6,7 @@ import {
   CheckCircle2,
   Clock,
   ExternalLink,
+  Eye,
   FileBarChart2,
   FileText,
   Lightbulb,
@@ -17,6 +18,7 @@ import {
 import { api, getErrorMessage } from '../api/client'
 import { EmptyState } from '../components/EmptyState'
 import { Modal } from '../components/Modal'
+import { NoteDetailDrawer } from '../components/NoteDetailDrawer'
 import { Select } from '../components/Select'
 import { StatusBadge } from '../components/StatusBadge'
 import { useToast } from '../components/ToastContext'
@@ -58,6 +60,7 @@ export function ReportsPage() {
   const [dispatchChannelIds, setDispatchChannelIds] = useState<number[]>([])
   const [dispatchDryRun, setDispatchDryRun] = useState(true)
   const [dispatching, setDispatching] = useState(false)
+  const [previewNoteId, setPreviewNoteId] = useState<number | null>(null)
 
   const loadReports = useCallback(async (selectId?: number) => {
     setLoading(true)
@@ -231,6 +234,28 @@ export function ReportsPage() {
       pushToast({ title: t('reports.toastDispatchFailed'), message: getErrorMessage(err), variant: 'error' })
     } finally {
       setDispatching(false)
+    }
+  }
+
+  const handlePreviewNote = async (platformNoteId?: string, noteUrl?: string) => {
+    const matchedItem = selectedReport?.items?.find(
+      (it) =>
+        (noteUrl && it.note_url === noteUrl) ||
+        (platformNoteId && it.note_url.includes(platformNoteId)),
+    )
+    if (matchedItem) {
+      setPreviewNoteId(matchedItem.note_id)
+      return
+    }
+    if (!platformNoteId) {
+      pushToast({ title: t('reports.previewNotFound'), variant: 'error' })
+      return
+    }
+    try {
+      const detail = await api.getNoteByPlatformId(platformNoteId)
+      setPreviewNoteId(detail.note.id)
+    } catch {
+      pushToast({ title: t('reports.previewNotFound'), variant: 'error' })
     }
   }
 
@@ -670,6 +695,16 @@ export function ReportsPage() {
                                   )}
                                 </div>
                                 <div className="flex shrink-0 items-center gap-2">
+                                  {(item.note_id || item.note_url) && (
+                                    <button
+                                      type="button"
+                                      onClick={() => void handlePreviewNote(item.note_id, item.note_url)}
+                                      className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 py-1 text-[11px] font-medium text-slate-700 hover:border-[#FF2442] hover:text-[#FF2442]"
+                                    >
+                                      <Eye className="h-3 w-3" />
+                                      {t('reports.previewInApp')}
+                                    </button>
+                                  )}
                                   <StatusBadge status={item.sentiment || 'neutral'} />
                                   {typeof item.relevance_score === 'number' && (
                                     <span className="rounded-full bg-slate-100 px-2 py-0.5 text-xs font-semibold text-slate-700 tabular-nums">
@@ -955,6 +990,11 @@ export function ReportsPage() {
           </div>
         </form>
       </Modal>
+
+      <NoteDetailDrawer
+        noteId={previewNoteId}
+        onClose={() => setPreviewNoteId(null)}
+      />
     </div>
   )
 }

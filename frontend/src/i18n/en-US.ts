@@ -751,4 +751,6 @@ export const enUS: Record<TranslationKey, string> = {
   'alerts.inspect': 'Inspect',
   'alerts.dismiss': 'Dismiss',
   'reports.degradedTextOnlyBadge': 'Auto-degraded to text-only',
+  'reports.previewInApp': 'In-App Preview',
+  'reports.previewNotFound': 'Note is not cached locally yet; please open the original link.',
 }

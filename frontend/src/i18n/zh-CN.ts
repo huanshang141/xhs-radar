@@ -749,6 +749,8 @@ export const zhCN = {
   'alerts.inspect': '前往处理',
   'alerts.dismiss': '忽略提示',
   'reports.degradedTextOnlyBadge': '多模态超限已自动降级为纯文本',
+  'reports.previewInApp': '站内预览',
+  'reports.previewNotFound': '该笔记暂未在本地库缓存，请点击原链接查看',
 } as const
 
 export type TranslationKey = keyof typeof zhCN

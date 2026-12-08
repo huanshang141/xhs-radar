@@ -600,3 +600,30 @@ def test_summarizer_resizes_oversized_and_skips_corrupt_images() -> None:
         assert img0.size == (463, 4096)
 
     assert base64.b64decode(img_blocks[1]["data"]) == PNG_1X1_BYTES
+
+
+@pytest.mark.asyncio
+async def test_get_note_by_platform_id_endpoint(
+    api_client: AsyncClient,
+    db_session: AsyncSession,
+) -> None:
+    now = datetime.now(UTC)
+    db_session.add(
+        Note(
+            platform="xiaohongshu",
+            platform_note_id="platform_lookup_123",
+            title="站内预览测试",
+            content="缓存正文",
+            note_url="https://www.xiaohongshu.com/explore/platform_lookup_123",
+            first_seen_at=now,
+            last_seen_at=now,
+        )
+    )
+    await db_session.commit()
+
+    ok_resp = await api_client.get("/api/v1/notes/by-platform/platform_lookup_123")
+    assert ok_resp.status_code == 200
+    assert ok_resp.json()["note"]["title"] == "站内预览测试"
+
+    miss_resp = await api_client.get("/api/v1/notes/by-platform/nonexistent_999")
+    assert miss_resp.status_code == 404

@@ -229,6 +229,10 @@ export const api = {
     offset?: number
   }) => request<NotesListResponse>(`/api/v1/notes${buildQuery(params ?? {})}`),
   getNoteDetail: (noteId: number) => request<NoteDetailResponse>(`/api/v1/notes/${noteId}`),
+  getNoteByPlatformId: (platformNoteId: string, platform = 'xiaohongshu') =>
+    request<NoteDetailResponse>(
+      `/api/v1/notes/by-platform/${encodeURIComponent(platformNoteId)}${buildQuery({ platform })}`,
+    ),
   refreshNote: (noteId: number, forceImages = false) =>
     request<NoteDetailResponse>(
       `/api/v1/notes/${noteId}/refresh${buildQuery({ force_images: forceImages })}`,
