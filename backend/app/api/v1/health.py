@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends
+from datetime import UTC, datetime, timedelta
+
+from fastapi import APIRouter, Depends, Query
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -20,12 +22,16 @@ from app.models.schemas import (
     CrawlRunOut,
     HealthResponse,
     LLMProviderOut,
+    LLMUsageAnalyticsResponse,
+    LLMUsageDailyOut,
+    LLMUsageModelOut,
     OverviewResponse,
     PlatformCredentialOut,
     SystemAlertOut,
     mask_cookie_preview,
     mask_secret,
 )
+from app.notifications.html_renderer import to_beijing_dt
 from app.services.alerts import get_active_system_alerts
 from app.services.scheduler import scheduler_service
 from app.services.trends import ensure_utc, load_note_topic_map, note_to_schema
@@ -175,4 +181,104 @@ async def get_overview(session: AsyncSession = Depends(get_db)) -> OverviewRespo
         top_notes=top_notes,
         active_llm=active_llm,
         active_credential=active_credential,
+    )
+
+
+@router.get("/api/v1/overview/llm-usage", response_model=LLMUsageAnalyticsResponse, tags=["overview"])
+async def get_llm_usage_analytics(
+    days: int = Query(default=30, ge=1, le=365),
+    session: AsyncSession = Depends(get_db),
+) -> LLMUsageAnalyticsResponse:
+    now = datetime.now(UTC)
+    cutoff = now - timedelta(days=days)
+    rows = list(
+        (
+            await session.execute(
+                select(Report)
+                .where(Report.created_at >= cutoff)
+                .order_by(Report.created_at.asc(), Report.id.asc())
+            )
+        )
+        .scalars()
+        .all()
+    )
+
+    total_reports = len(rows)
+    reports_with_usage = 0
+    total_prompt = 0
+    total_completion = 0
+    total_tokens = 0
+    total_images_sent = 0
+    total_images_resized = 0
+
+    model_acc: dict[str, dict[str, int]] = {}
+    daily_acc: dict[str, dict[str, int]] = {}
+
+    for rep in rows:
+        meta = (rep.structured_json or {}).get("analysis_meta")
+        meta_dict = meta if isinstance(meta, dict) else {}
+        usage = meta_dict.get("llm_usage")
+        usage_dict = usage if isinstance(usage, dict) else None
+
+        imgs_sent = int(meta_dict.get("images_sent_count") or 0)
+        imgs_resized = int(meta_dict.get("images_resized_count") or 0)
+        total_images_sent += imgs_sent
+        total_images_resized += imgs_resized
+
+        p_tok = int(usage_dict.get("prompt_tokens") or 0) if usage_dict else 0
+        c_tok = int(usage_dict.get("completion_tokens") or 0) if usage_dict else 0
+        t_tok = int(usage_dict.get("total_tokens") or (p_tok + c_tok)) if usage_dict else 0
+        if usage_dict is not None:
+            reports_with_usage += 1
+            total_prompt += p_tok
+            total_completion += c_tok
+            total_tokens += t_tok
+
+        model_key = str(rep.llm_model or "unknown")
+        m_bucket = model_acc.setdefault(
+            model_key,
+            {"reports": 0, "prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0},
+        )
+        m_bucket["reports"] += 1
+        m_bucket["prompt_tokens"] += p_tok
+        m_bucket["completion_tokens"] += c_tok
+        m_bucket["total_tokens"] += t_tok
+
+        day_key = to_beijing_dt(ensure_utc(rep.created_at) or now).strftime("%Y-%m-%d")
+        d_bucket = daily_acc.setdefault(
+            day_key,
+            {
+                "reports": 0,
+                "prompt_tokens": 0,
+                "completion_tokens": 0,
+                "total_tokens": 0,
+                "images_sent": 0,
+            },
+        )
+        d_bucket["reports"] += 1
+        d_bucket["prompt_tokens"] += p_tok
+        d_bucket["completion_tokens"] += c_tok
+        d_bucket["total_tokens"] += t_tok
+        d_bucket["images_sent"] += imgs_sent
+
+    by_model = [
+        LLMUsageModelOut(model=m, **vals)
+        for m, vals in sorted(model_acc.items(), key=lambda kv: kv[1]["total_tokens"], reverse=True)
+    ]
+    daily = [
+        LLMUsageDailyOut(date=d, **vals)
+        for d, vals in sorted(daily_acc.items(), key=lambda kv: kv[0])
+    ]
+
+    return LLMUsageAnalyticsResponse(
+        days=days,
+        total_reports=total_reports,
+        reports_with_usage=reports_with_usage,
+        total_prompt_tokens=total_prompt,
+        total_completion_tokens=total_completion,
+        total_tokens=total_tokens,
+        total_images_sent=total_images_sent,
+        total_images_resized=total_images_resized,
+        by_model=by_model,
+        daily=daily,
     )

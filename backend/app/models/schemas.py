@@ -460,6 +460,7 @@ class NoteOut(APIModel):
     cover_url: str | None
     image_urls: list[str] = Field(default_factory=list)
     local_images: list[NoteImageOut] = Field(default_factory=list)
+    top_comments: list[dict[str, Any]] = Field(default_factory=list)
     tags: list[str] = Field(default_factory=list)
     published_at: datetime | None
     latest_likes: int
@@ -572,6 +573,7 @@ class ReportGenerateRequest(APIModel):
     days: int = Field(default=7, ge=1, le=365)
     include_already_reported: bool = False
     include_images: bool = True
+    include_comments: bool = False
     channel_ids: list[int] | None = None
     dry_run: bool = False
     allow_extractive_fallback: bool = False
@@ -599,6 +601,7 @@ class ReportTaskOut(APIModel):
     days: int
     include_already_reported: bool
     include_images: bool = True
+    include_comments: bool = False
     dry_run: bool
     allow_extractive_fallback: bool
     report_id: int | None
@@ -627,6 +630,36 @@ class OverviewResponse(APIModel):
     top_notes: list[NoteOut]
     active_llm: LLMProviderOut | None
     active_credential: PlatformCredentialOut | None
+
+
+class LLMUsageDailyOut(APIModel):
+    date: str
+    reports: int = 0
+    prompt_tokens: int = 0
+    completion_tokens: int = 0
+    total_tokens: int = 0
+    images_sent: int = 0
+
+
+class LLMUsageModelOut(APIModel):
+    model: str
+    reports: int = 0
+    prompt_tokens: int = 0
+    completion_tokens: int = 0
+    total_tokens: int = 0
+
+
+class LLMUsageAnalyticsResponse(APIModel):
+    days: int
+    total_reports: int = 0
+    reports_with_usage: int = 0
+    total_prompt_tokens: int = 0
+    total_completion_tokens: int = 0
+    total_tokens: int = 0
+    total_images_sent: int = 0
+    total_images_resized: int = 0
+    by_model: list[LLMUsageModelOut] = Field(default_factory=list)
+    daily: list[LLMUsageDailyOut] = Field(default_factory=list)
 
 
 # ---------------------------------------------------------------------------

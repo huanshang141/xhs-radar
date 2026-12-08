@@ -773,4 +773,17 @@ export const enUS: Record<TranslationKey, string> = {
   'common.add': 'Add',
   'common.loadFailed': 'Failed to load',
   'common.saveFailed': 'Failed to save',
+
+  // Hot Comments & LLM Token Analytics
+  'noteDrawer.hotComments': 'Top Comments',
+  'reports.includeComments': 'Fetch top comments for leading notes (low-rate paced)',
+  'overview.llmUsageTitle': 'LLM Token & Multimodal Usage',
+  'overview.llmUsageSubtitle': 'Daily token and image consumption across generated reports',
+  'overview.daysLabel': 'Last {{days}}d',
+  'overview.llmUsageEmpty': 'No report usage data in the selected window',
+  'overview.totalTokens': 'Total Tokens',
+  'overview.promptTokens': 'Prompt Tokens',
+  'overview.completionTokens': 'Completion Tokens',
+  'overview.imagesAnalyzed': 'Images Sent',
+  'overview.byModelLabel': 'By Model',
 }

@@ -287,6 +287,20 @@ class TopicSummarizer:
                 cid, is_rep = cluster_map[note.platform_note_id]
                 role = "代表帖" if is_rep else "相似帖"
                 cluster_tag = f" [同活动聚合组 #{cid} · {role}]"
+            comments_seg = ""
+            raw_comments = note.top_comments_json or []
+            if isinstance(raw_comments, list) and raw_comments:
+                snippets: list[str] = []
+                for c in raw_comments[:5]:
+                    if not isinstance(c, dict):
+                        continue
+                    txt = str(c.get("content") or "").strip().replace("\n", " ")
+                    if not txt:
+                        continue
+                    likes = int(c.get("likes") or 0)
+                    snippets.append(f"{txt[:60]}(赞{likes})")
+                if snippets:
+                    comments_seg = f" | 热门评论: {'; '.join(snippets)[:240]}"
             note_lines.append(
                 f"{idx}. [note_id={note.platform_note_id}]{cluster_tag} "
                 f"标题: {note.title or '(无标题)'} | "
@@ -299,6 +313,7 @@ class TopicSummarizer:
                 f"标签: {tags or '-'} | "
                 f"链接: {note.note_url} | "
                 f"正文摘要: {excerpt or '(无正文)'}"
+                f"{comments_seg}"
             )
         return "\n".join(note_lines)
 

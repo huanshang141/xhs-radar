@@ -34,6 +34,7 @@ def report_task_to_schema(task: ReportGenerationTask) -> ReportTaskOut:
         days=task.days,
         include_already_reported=task.include_already_reported,
         include_images=task.include_images,
+        include_comments=bool(getattr(task, "include_comments", False)),
         dry_run=task.dry_run,
         allow_extractive_fallback=task.allow_extractive_fallback,
         report_id=task.report_id,
@@ -71,6 +72,7 @@ async def enqueue_report_task(
         days=payload.days,
         include_already_reported=payload.include_already_reported,
         include_images=payload.include_images,
+        include_comments=payload.include_comments,
         dry_run=payload.dry_run,
         allow_extractive_fallback=payload.allow_extractive_fallback,
         custom_prompt_override=(
@@ -111,6 +113,7 @@ async def _run_report_task(task_id: int) -> None:
             days = task.days
             include_already_reported = task.include_already_reported
             include_images = bool(getattr(task, "include_images", True))
+            include_comments = bool(getattr(task, "include_comments", False))
             channel_ids = list(task.channel_ids_json) if task.channel_ids_json else None
             dry_run = task.dry_run
             allow_extractive_fallback = task.allow_extractive_fallback
@@ -141,6 +144,7 @@ async def _run_report_task(task_id: int) -> None:
                 allow_extractive_fallback=allow_extractive_fallback,
                 custom_prompt_override=custom_prompt_override,
                 include_images=include_images,
+                include_comments=include_comments,
                 progress_cb=_progress_cb,
             )
 

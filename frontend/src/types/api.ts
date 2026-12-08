@@ -247,6 +247,12 @@ export interface NoteOut {
   cover_url: string | null
   image_urls: string[]
   local_images: NoteImageOut[]
+  top_comments?: Array<{
+    author?: string
+    content: string
+    likes?: number
+    time?: string | null
+  }>
   tags: string[]
   published_at: string | null
   latest_likes: number
@@ -383,6 +389,7 @@ export interface ReportGenerateRequest {
   days?: number
   include_already_reported?: boolean
   include_images?: boolean
+  include_comments?: boolean
   channel_ids?: number[] | null
   dry_run?: boolean
   allow_extractive_fallback?: boolean
@@ -410,6 +417,7 @@ export interface ReportTaskOut {
   days: number
   include_already_reported: boolean
   include_images?: boolean
+  include_comments?: boolean
   dry_run: boolean
   allow_extractive_fallback: boolean
   report_id: number | null
@@ -732,6 +740,36 @@ export interface ConfigImportResultOut {
   applied_sections: ConfigSectionName[]
   summary: Record<string, ConfigImportSectionCounts>
   warnings: string[]
+}
+
+export interface LLMUsageDailyOut {
+  date: string
+  reports: number
+  prompt_tokens: number
+  completion_tokens: number
+  total_tokens: number
+  images_sent: number
+}
+
+export interface LLMUsageModelOut {
+  model: string
+  reports: number
+  prompt_tokens: number
+  completion_tokens: number
+  total_tokens: number
+}
+
+export interface LLMUsageAnalyticsOut {
+  days: number
+  total_reports: number
+  reports_with_usage: number
+  total_prompt_tokens: number
+  total_completion_tokens: number
+  total_tokens: number
+  total_images_sent: number
+  total_images_resized: number
+  by_model: LLMUsageModelOut[]
+  daily: LLMUsageDailyOut[]
 }
 
 export interface SystemAlertOut {

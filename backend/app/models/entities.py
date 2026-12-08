@@ -168,6 +168,9 @@ class Note(Base):
     local_images_json: Mapped[list[dict[str, Any]]] = mapped_column(
         JSON, nullable=False, default=list
     )
+    top_comments_json: Mapped[list[dict[str, Any]]] = mapped_column(
+        JSON, nullable=False, default=list
+    )
     tags_json: Mapped[list[str]] = mapped_column(JSON, nullable=False, default=list)
     published_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
     latest_likes: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
@@ -393,6 +396,7 @@ class ReportGenerationTask(Base):
     days: Mapped[int] = mapped_column(Integer, nullable=False, default=7)
     include_already_reported: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     include_images: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    include_comments: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     dry_run: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     allow_extractive_fallback: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     custom_prompt_override: Mapped[str | None] = mapped_column(Text, nullable=True)

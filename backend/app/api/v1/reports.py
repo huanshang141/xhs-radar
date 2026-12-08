@@ -105,6 +105,7 @@ async def create_report(
             allow_extractive_fallback=payload.allow_extractive_fallback,
             custom_prompt_override=payload.custom_prompt_override,
             include_images=payload.include_images,
+            include_comments=payload.include_comments,
         )
     except LookupError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc

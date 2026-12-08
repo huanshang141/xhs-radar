@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import asyncio
+import logging
+import random
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime, timedelta
 from typing import Any, Literal
@@ -9,6 +12,8 @@ from typing import Any, Literal
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.config import get_settings
+from app.connectors.base import ConnectorAuthError, ConnectorRateLimitError
 from app.llm.registry import llm_registry
 from app.llm.summarizer import TopicSummarizer
 from app.models.entities import (
@@ -25,8 +30,12 @@ from app.notifications.base import NotificationPayload
 from app.notifications.html_renderer import to_beijing_dt
 from app.notifications.registry import notification_registry
 from app.services.blocklist import get_blocklist_settings, is_note_blocked
+from app.services.crawler import build_credential_context
 from app.services.prompts import get_app_locale, get_prompt_settings
+from app.services.risk_control import get_cooldown_status
 from app.services.trends import ensure_utc
+
+logger = logging.getLogger(__name__)
 
 
 class NoCandidateNotesError(ValueError):
@@ -189,6 +198,7 @@ async def generate_report(
     allow_extractive_fallback: bool = False,
     custom_prompt_override: str | None = None,
     include_images: bool = True,
+    include_comments: bool = False,
     progress_cb: Callable[[str, int, str], Awaitable[None]] | None = None,
 ) -> Report:
     async def _emit(stage: str, pct: int, msg: str) -> None:
@@ -226,6 +236,48 @@ async def generate_report(
     now = datetime.now(UTC)
     period_start = now - timedelta(days=max(days, 1))
     period_end = now
+
+    comments_enriched_notes = 0
+    if include_comments:
+        settings = get_settings()
+        cooldown = await get_cooldown_status(session, now=now)
+        if not cooldown.get("cooldown_active"):
+            from app.connectors import default_connector_registry
+
+            max_comment_notes = max(int(settings.REPORT_MAX_COMMENT_NOTES), 1)
+            max_comments_per_note = max(int(settings.REPORT_MAX_COMMENTS_PER_NOTE), 1)
+            targets = [n for n in candidates if not (n.top_comments_json or [])][:max_comment_notes]
+            if targets:
+                try:
+                    connector = default_connector_registry.get("xiaohongshu", "live_api")
+                    cred_ctx = await build_credential_context(session, "xiaohongshu")
+                    for c_idx, note in enumerate(targets):
+                        if c_idx > 0:
+                            await asyncio.sleep(random.uniform(1.5, 3.0))
+                        try:
+                            fetched_comments = await connector.fetch_note_comments(
+                                note.platform_note_id,
+                                cred_ctx,
+                                xsec_token=note.xsec_token,
+                                limit=max_comments_per_note,
+                            )
+                            if fetched_comments:
+                                note.top_comments_json = fetched_comments
+                                comments_enriched_notes += 1
+                        except (ConnectorAuthError, ConnectorRateLimitError) as exc:
+                            logger.warning(
+                                "Stopping report comment enrichment due to auth/rate-limit: %s",
+                                exc,
+                            )
+                            break
+                        except Exception as exc:
+                            logger.warning(
+                                "Failed to enrich comments for note %s: %s",
+                                note.platform_note_id,
+                                exc,
+                            )
+                except Exception as exc:
+                    logger.warning("Skipped report comment enrichment: %s", exc)
 
     # Resolve active LLM provider
     llm_stmt = (
@@ -292,7 +344,9 @@ async def generate_report(
     await _emit("saving_report", 80, "正在保存周期报告与更新笔记收录标记...")
     structured_payload = summary_output.model_dump()
     if summarizer.last_analysis_meta:
-        structured_payload["analysis_meta"] = dict(summarizer.last_analysis_meta)
+        meta_copy = dict(summarizer.last_analysis_meta)
+        meta_copy["comments_enriched_notes"] = comments_enriched_notes
+        structured_payload["analysis_meta"] = meta_copy
     now_local = to_beijing_dt(now)
     tz_label = "北京时间" if locale != "en-US" else "UTC+8"
     report = Report(

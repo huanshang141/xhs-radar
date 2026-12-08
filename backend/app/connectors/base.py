@@ -87,3 +87,14 @@ class PlatformConnector(ABC):
         xsec_token: str | None = None,
     ) -> NormalizedNote | None:
         """Fetch full note content/metrics for a specific platform note ID."""
+
+    async def fetch_note_comments(
+        self,
+        note_id: str,
+        credential: CredentialContext,
+        *,
+        xsec_token: str | None = None,
+        limit: int = 8,
+    ) -> list[dict[str, Any]]:
+        """Optional hook to fetch top hot comments for a note."""
+        return []

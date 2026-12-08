@@ -49,6 +49,7 @@ export function ReportsPage() {
   const [genDays, setGenDays] = useState(7)
   const [genIncludeReported, setGenIncludeReported] = useState(false)
   const [genIncludeImages, setGenIncludeImages] = useState(true)
+  const [genIncludeComments, setGenIncludeComments] = useState(false)
   const [genChannelIds, setGenChannelIds] = useState<number[]>([])
   const [genDryRun, setGenDryRun] = useState(true)
   const [genExtractiveFallback, setGenExtractiveFallback] = useState(true)
@@ -182,6 +183,7 @@ export function ReportsPage() {
         days: Number(genDays) || 7,
         include_already_reported: genIncludeReported,
         include_images: genIncludeImages,
+        include_comments: genIncludeComments,
         channel_ids: genChannelIds.length > 0 ? genChannelIds : null,
         dry_run: genDryRun,
         allow_extractive_fallback: genExtractiveFallback,
@@ -841,6 +843,15 @@ export function ReportsPage() {
                 className="h-4 w-4 rounded border-slate-300 text-[#FF2442]"
               />
               {t('reports.includeImages')}
+            </label>
+            <label className="flex items-center gap-2 text-xs font-medium text-slate-700">
+              <input
+                type="checkbox"
+                checked={genIncludeComments}
+                onChange={(e) => setGenIncludeComments(e.target.checked)}
+                className="h-4 w-4 rounded border-slate-300 text-[#FF2442]"
+              />
+              {t('reports.includeComments')}
             </label>
             <label className="flex items-center gap-2 text-xs font-medium text-slate-700">
               <input

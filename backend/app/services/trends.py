@@ -99,6 +99,7 @@ def note_to_schema(note: Note, topic_ids: list[int] | None = None) -> NoteOut:
         cover_url=note.cover_url,
         image_urls=image_urls,
         local_images=local_images,
+        top_comments=list(note.top_comments_json or []),
         tags=list(note.tags_json or []),
         published_at=ensure_utc(note.published_at),
         latest_likes=note.latest_likes,

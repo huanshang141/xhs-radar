@@ -724,3 +724,60 @@ class XiaohongshuConnector(PlatformConnector):
                 raise feed_exc
 
         return await self._fetch_from_seo(note_id, credential, xsec_token)
+
+    async def fetch_note_comments(
+        self,
+        note_id: str,
+        credential: CredentialContext,
+        *,
+        xsec_token: str | None = None,
+        limit: int = 8,
+    ) -> list[dict[str, Any]]:
+        """Fetch top hot comments for a note via Xiaohongshu comment/page endpoint."""
+        self._validate_cookie(credential)
+        params = {
+            "note_id": note_id,
+            "cursor": "",
+            "top_comment_id": "",
+            "image_formats": "jpg,webp,avif",
+            "xsec_token": xsec_token or "",
+        }
+        status_code, data = await self._request_json(
+            "GET",
+            "/api/sns/web/v2/comment/page",
+            credential,
+            params=params,
+        )
+        self._raise_for_api_error(status_code, data)
+
+        payload_data = data.get("data") or {}
+        raw_comments = payload_data.get("comments") if isinstance(payload_data, dict) else []
+        if not isinstance(raw_comments, list):
+            return []
+
+        parsed: list[dict[str, Any]] = []
+        for item in raw_comments:
+            if not isinstance(item, dict):
+                continue
+            content = str(item.get("content") or "").strip()
+            if not content:
+                continue
+            user_info = item.get("user_info") or {}
+            author = (
+                str(user_info.get("nickname") or "").strip()
+                if isinstance(user_info, dict)
+                else ""
+            )
+            likes = _parse_count(item.get("like_count"))
+            create_time = _parse_epoch_dt(item.get("create_time"))
+            parsed.append(
+                {
+                    "author": author or "匿名用户",
+                    "content": content[:300],
+                    "likes": likes,
+                    "time": create_time.isoformat() if create_time else None,
+                }
+            )
+
+        parsed.sort(key=lambda c: int(c.get("likes") or 0), reverse=True)
+        return parsed[: max(int(limit), 1)]

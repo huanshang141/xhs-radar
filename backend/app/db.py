@@ -164,6 +164,10 @@ async def init_db(engine: AsyncEngine | None = None) -> None:
                 await conn.execute(
                     text("ALTER TABLE notes ADD COLUMN local_images_json TEXT NOT NULL DEFAULT '[]'")
                 )
+            if "top_comments_json" not in note_col_names:
+                await conn.execute(
+                    text("ALTER TABLE notes ADD COLUMN top_comments_json TEXT NOT NULL DEFAULT '[]'")
+                )
 
             rt_cols = await conn.execute(text("PRAGMA table_info(report_generation_tasks)"))
             rt_col_names = {row[1] for row in rt_cols.fetchall()}
@@ -171,6 +175,12 @@ async def init_db(engine: AsyncEngine | None = None) -> None:
                 await conn.execute(
                     text(
                         "ALTER TABLE report_generation_tasks ADD COLUMN include_images BOOLEAN NOT NULL DEFAULT 1"
+                    )
+                )
+            if "include_comments" not in rt_col_names:
+                await conn.execute(
+                    text(
+                        "ALTER TABLE report_generation_tasks ADD COLUMN include_comments BOOLEAN NOT NULL DEFAULT 0"
                     )
                 )
 

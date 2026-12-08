@@ -771,6 +771,19 @@ export const zhCN = {
   'common.add': '添加',
   'common.loadFailed': '加载失败',
   'common.saveFailed': '保存失败',
+
+  // Hot Comments & LLM Token Analytics
+  'noteDrawer.hotComments': '热门评论参考',
+  'reports.includeComments': '抓取 Top 笔记热门评论（低频安全，补充实测/失效反馈）',
+  'overview.llmUsageTitle': 'LLM Token 与多模态消耗趋势',
+  'overview.llmUsageSubtitle': '按北京时间统计近期生成报告的 Token 与配图消耗',
+  'overview.daysLabel': '近 {{days}} 天',
+  'overview.llmUsageEmpty': '所选时间窗口内暂无报告消耗记录',
+  'overview.totalTokens': '总 Tokens',
+  'overview.promptTokens': '输入 Tokens',
+  'overview.completionTokens': '输出 Tokens',
+  'overview.imagesAnalyzed': '分析配图数',
+  'overview.byModelLabel': '按模型分布',
 } as const
 
 export type TranslationKey = keyof typeof zhCN

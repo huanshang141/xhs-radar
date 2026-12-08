@@ -301,6 +301,31 @@ export function NoteDetailDrawer({
             </div>
           </div>
 
+          {/* Hot Comments */}
+          {note.top_comments && note.top_comments.length > 0 && (
+            <div className="rounded-xl border border-slate-200 bg-white p-4">
+              <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-500">
+                {t('noteDrawer.hotComments')} ({note.top_comments.length})
+              </h3>
+              <ul className="mt-2.5 space-y-2">
+                {note.top_comments.map((c, idx) => (
+                  <li
+                    key={`${idx}-${c.author ?? 'anon'}`}
+                    className="rounded-lg border border-slate-100 bg-slate-50/70 px-3 py-2 text-xs text-slate-700"
+                  >
+                    <div className="flex items-center justify-between gap-2 text-[11px] text-slate-500">
+                      <span className="font-semibold text-slate-700">
+                        @{c.author || '匿名用户'}
+                      </span>
+                      <span className="tabular-nums">👍 {c.likes ?? 0}</span>
+                    </div>
+                    <p className="mt-1 whitespace-pre-wrap leading-relaxed">{c.content}</p>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+
           {/* Local Images Gallery */}
           {(localImages.length > 0 || remoteImageUrls.length > 0) && (
             <div className="rounded-xl border border-slate-200 bg-white p-4">

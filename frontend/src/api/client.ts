@@ -26,6 +26,7 @@ import type {
   LLMProviderOut,
   LLMProviderUpdate,
   LLMTestResponse,
+  LLMUsageAnalyticsOut,
   MemoryCreateRequest,
   MemoryListResponse,
   MemoryRecordOut,
@@ -150,6 +151,8 @@ export const api = {
   getHealth: () => request<HealthOut>('/healthz'),
   getSystemAlerts: () => request<SystemAlertOut[]>('/api/v1/alerts'),
   getOverview: () => request<OverviewOut>('/api/v1/overview'),
+  getLlmUsage: (days = 30) =>
+    request<LLMUsageAnalyticsOut>(`/api/v1/overview/llm-usage${buildQuery({ days })}`),
 
   // Topics & Crawl Runs
   listTopics: () => request<TopicOut[]>('/api/v1/topics'),

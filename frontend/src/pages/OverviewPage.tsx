@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { Suspense, lazy, useCallback, useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import {
   Activity,
@@ -17,6 +17,10 @@ import { api, getErrorMessage } from '../api/client'
 import { EmptyState } from '../components/EmptyState'
 import { KpiCard } from '../components/KpiCard'
 import { NoteDetailDrawer } from '../components/NoteDetailDrawer'
+
+const LlmUsageCard = lazy(() =>
+  import('../components/LlmUsageCard').then((m) => ({ default: m.LlmUsageCard })),
+)
 import { StatusBadge } from '../components/StatusBadge'
 import { useToast } from '../components/ToastContext'
 import { useI18n } from '../i18n/I18nContext'
@@ -406,6 +410,10 @@ export function OverviewPage() {
           )}
         </section>
       </div>
+
+      <Suspense fallback={<div className="h-56 animate-pulse rounded-xl border border-slate-200 bg-white" />}>
+        <LlmUsageCard />
+      </Suspense>
 
       <NoteDetailDrawer
         noteId={selectedNote?.id ?? null}
