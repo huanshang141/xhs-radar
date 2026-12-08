@@ -86,6 +86,61 @@ def _fmt_local_dt(dt: Any) -> str:
     return dt.astimezone(_SHANGHAI_TZ).strftime("%Y-%m-%d %H:%M")
 
 
+def _bigrams(text: str) -> set[str]:
+    normalized = re.sub(r"[^\w\u4e00-\u9fff]+", "", (text or "").lower())
+    if len(normalized) < 2:
+        return {normalized} if normalized else set()
+    return {normalized[i : i + 2] for i in range(len(normalized) - 1)}
+
+
+def cluster_similar_notes(
+    notes: Sequence[Note],
+    *,
+    similarity_threshold: float = 0.55,
+) -> dict[str, tuple[int, bool]]:
+    """Group near-duplicate deal notes by 2-gram Jaccard similarity.
+
+    Returns ``{platform_note_id: (cluster_id, is_representative)}`` only for clusters
+    with at least 2 notes.
+    """
+    if len(notes) < 2:
+        return {}
+
+    ordered = sorted(notes, key=lambda n: float(n.latest_heat_score or 0.0), reverse=True)
+    clusters: list[tuple[set[str], list[Note]]] = []
+
+    for note in ordered:
+        text = f"{note.title or ''} {(note.content or '')[:120]}"
+        grams = _bigrams(text)
+        if not grams:
+            continue
+
+        matched_idx: int | None = None
+        for idx, (rep_grams, _members) in enumerate(clusters):
+            union_len = len(grams | rep_grams)
+            if union_len == 0:
+                continue
+            sim = len(grams & rep_grams) / union_len
+            if sim >= similarity_threshold:
+                matched_idx = idx
+                break
+
+        if matched_idx is not None:
+            clusters[matched_idx][1].append(note)
+        else:
+            clusters.append((grams, [note]))
+
+    result: dict[str, tuple[int, bool]] = {}
+    cluster_id = 0
+    for _rep_grams, members in clusters:
+        if len(members) < 2:
+            continue
+        cluster_id += 1
+        for pos, member in enumerate(members):
+            result[member.platform_note_id] = (cluster_id, pos == 0)
+    return result
+
+
 class TopicSummarizer:
     """Formats notes for LLM summarization, validates structured output, and renders Markdown."""
 
@@ -98,6 +153,7 @@ class TopicSummarizer:
         *,
         max_images_per_note: int | None = None,
         max_total_images: int | None = None,
+        cluster_map: dict[str, tuple[int, bool]] | None = None,
     ) -> tuple[list[dict[str, Any]], dict[str, int]]:
         settings = get_settings()
         per_note_cap = (
@@ -116,8 +172,10 @@ class TopicSummarizer:
         blocks: list[dict[str, Any]] = []
         images_sent = 0
         images_resized = 0
+        images_dedup_skipped = 0
         total_bytes = 0
         notes_with_images = 0
+        cluster_images_sent: dict[int, int] = {}
 
         for idx, note in enumerate(notes[:80], start=1):
             if images_sent >= total_cap:
@@ -130,8 +188,20 @@ class TopicSummarizer:
             if not local_entries:
                 continue
 
+            cluster_info = cluster_map.get(note.platform_note_id) if cluster_map else None
+            if cluster_info is not None:
+                cid, is_rep = cluster_info
+                sent_in_cluster = cluster_images_sent.get(cid, 0)
+                if not is_rep and sent_in_cluster >= 2:
+                    images_dedup_skipped += len(local_entries[: max(per_note_cap, 1)])
+                    continue
+
             valid_files: list[tuple[Any, str]] = []
-            for entry in local_entries[: max(per_note_cap, 1)]:
+            note_limit = max(per_note_cap, 1)
+            if cluster_info is not None and not cluster_info[1]:
+                remaining_for_cluster = max(2 - cluster_images_sent.get(cluster_info[0], 0), 0)
+                note_limit = min(note_limit, remaining_for_cluster)
+            for entry in local_entries[:note_limit]:
                 path = resolve_local_image_path(str(entry["rel_path"]))
                 if path is None:
                     continue
@@ -185,6 +255,9 @@ class TopicSummarizer:
                 images_sent += 1
                 total_bytes += len(final_bytes)
                 note_added += 1
+                if cluster_info is not None:
+                    cid = cluster_info[0]
+                    cluster_images_sent[cid] = cluster_images_sent.get(cid, 0) + 1
 
             if note_added > 0:
                 notes_with_images += 1
@@ -192,19 +265,30 @@ class TopicSummarizer:
         return blocks, {
             "images_sent_count": images_sent,
             "images_resized_count": images_resized,
+            "images_dedup_skipped_count": images_dedup_skipped,
             "images_total_bytes": total_bytes,
             "notes_with_images_count": notes_with_images,
         }
 
-    def format_notes_block(self, notes: Sequence[Note]) -> str:
+    def format_notes_block(
+        self,
+        notes: Sequence[Note],
+        *,
+        cluster_map: dict[str, tuple[int, bool]] | None = None,
+    ) -> str:
         note_lines: list[str] = []
         for idx, note in enumerate(notes[:80], start=1):
             excerpt = (note.content or "").strip().replace("\n", " ")[:400]
             tags = ", ".join(note.tags_json or [])
             pub_str = _fmt_local_dt(note.published_at)
             seen_str = _fmt_local_dt(note.first_seen_at)
+            cluster_tag = ""
+            if cluster_map and note.platform_note_id in cluster_map:
+                cid, is_rep = cluster_map[note.platform_note_id]
+                role = "代表帖" if is_rep else "相似帖"
+                cluster_tag = f" [同活动聚合组 #{cid} · {role}]"
             note_lines.append(
-                f"{idx}. [note_id={note.platform_note_id}] "
+                f"{idx}. [note_id={note.platform_note_id}]{cluster_tag} "
                 f"标题: {note.title or '(无标题)'} | "
                 f"发布时间: {pub_str} | "
                 f"首次发现: {seen_str} | "
@@ -233,7 +317,9 @@ class TopicSummarizer:
         max_images_per_note: int | None = None,
         max_total_images: int | None = None,
     ) -> list[dict[str, Any]]:
-        notes_block = self.format_notes_block(notes)
+        cluster_map = cluster_similar_notes(notes[:80])
+        duplicate_clusters_count = len({cid for cid, _ in cluster_map.values()})
+        notes_block = self.format_notes_block(notes, cluster_map=cluster_map)
 
         sys_text = (system_prompt or "").strip() or DEFAULT_SYSTEM_PROMPT_ZH
         if topic_custom_prompt and topic_custom_prompt.strip():
@@ -268,6 +354,7 @@ class TopicSummarizer:
         img_stats = {
             "images_sent_count": 0,
             "images_resized_count": 0,
+            "images_dedup_skipped_count": 0,
             "images_total_bytes": 0,
             "notes_with_images_count": 0,
         }
@@ -276,6 +363,7 @@ class TopicSummarizer:
                 notes,
                 max_images_per_note=max_images_per_note,
                 max_total_images=max_total_images,
+                cluster_map=cluster_map,
             )
             if img_blocks:
                 user_content = [
@@ -293,6 +381,7 @@ class TopicSummarizer:
 
         self.last_analysis_meta = {
             "include_images_requested": include_images,
+            "duplicate_clusters_count": duplicate_clusters_count,
             **img_stats,
         }
 

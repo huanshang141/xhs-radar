@@ -13,6 +13,9 @@ from app.models.entities import Note, Topic
 from app.models.schemas import (
     AppSettingsOut,
     AppSettingsUpdate,
+    BlocklistAuthorAddRequest,
+    BlocklistSettingsOut,
+    BlocklistSettingsPayload,
     ConfigBundle,
     ConfigImportRequest,
     ConfigImportResultOut,
@@ -25,6 +28,11 @@ from app.models.schemas import (
     PromptVersionOut,
     RiskControlSettingsOut,
     RiskControlSettingsUpdate,
+)
+from app.services.blocklist import (
+    add_blocked_author,
+    get_blocklist_settings,
+    save_blocklist_settings,
 )
 from app.services.config_io import (
     build_starter_deal_hunter_bundle,
@@ -259,6 +267,35 @@ async def reset_risk_control_cooldown(
 ) -> RiskControlSettingsOut:
     data = await clear_cooldown(session)
     return RiskControlSettingsOut(**data)
+
+
+@router.get("/blocklist", response_model=BlocklistSettingsOut)
+async def read_blocklist_settings(
+    session: AsyncSession = Depends(get_db),
+) -> BlocklistSettingsOut:
+    data = await get_blocklist_settings(session)
+    return BlocklistSettingsOut(**data)
+
+
+@router.put("/blocklist", response_model=BlocklistSettingsOut)
+async def update_blocklist_settings(
+    payload: BlocklistSettingsPayload,
+    session: AsyncSession = Depends(get_db),
+) -> BlocklistSettingsOut:
+    data = await save_blocklist_settings(session, payload.model_dump())
+    return BlocklistSettingsOut(**data)
+
+
+@router.post("/blocklist/authors", response_model=BlocklistSettingsOut)
+async def quick_add_blocked_author(
+    payload: BlocklistAuthorAddRequest,
+    session: AsyncSession = Depends(get_db),
+) -> BlocklistSettingsOut:
+    try:
+        data = await add_blocked_author(session, payload.author)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return BlocklistSettingsOut(**data)
 
 
 @router.get("/export", response_model=ConfigBundle)

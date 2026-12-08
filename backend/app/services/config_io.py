@@ -14,6 +14,11 @@ from app.models.schemas import (
     ConfigImportSectionCounts,
     ConfigSectionName,
 )
+from app.services.blocklist import (
+    get_blocklist_settings,
+    normalize_blocklist,
+    save_blocklist_settings,
+)
 from app.services.cron_utils import validate_cron_and_timezone
 from app.services.prompts import (
     DEFAULT_SYSTEM_PROMPT_ZH,
@@ -36,6 +41,7 @@ ALL_CONFIG_SECTIONS: tuple[ConfigSectionName, ...] = (
     "schedules",
     "prompts",
     "risk_control",
+    "blocklist",
     "app_settings",
 )
 
@@ -149,6 +155,11 @@ async def export_config_bundle(
         rc = await get_risk_control_settings(session)
         risk_out = normalize_risk_control(rc)
 
+    blocklist_out: dict[str, Any] | None = None
+    if "blocklist" in selected:
+        bl = await get_blocklist_settings(session)
+        blocklist_out = normalize_blocklist(bl)
+
     app_out: dict[str, Any] | None = None
     if "app_settings" in selected:
         locale = await get_app_locale(session)
@@ -164,6 +175,7 @@ async def export_config_bundle(
         "schedules": schedules_out,
         "prompts": prompts_out,
         "risk_control": risk_out,
+        "blocklist": blocklist_out,
         "app_settings": app_out,
     }
 
@@ -339,6 +351,13 @@ async def import_config_bundle(
         if not dry_run:
             await save_risk_control_settings(session, normalized_rc)
         counts["risk_control"].updated += 1
+
+    # 2b. Blocklist
+    if "blocklist" in target_sections and bundle.blocklist is not None:
+        normalized_bl = normalize_blocklist(bundle.blocklist.model_dump())
+        if not dry_run:
+            await save_blocklist_settings(session, normalized_bl)
+        counts["blocklist"].updated += 1
 
     # 3. Prompts
     if "prompts" in target_sections and bundle.prompts:

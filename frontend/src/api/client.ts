@@ -3,6 +3,8 @@ import type {
   AssistantQueryResponse,
   AppLocale,
   AppSettingsOut,
+  BlocklistSettingsOut,
+  BlocklistSettingsPayload,
   ChannelCreate,
   ChannelOut,
   ChannelTestResponse,
@@ -338,6 +340,19 @@ export const api = {
   clearRiskControlCooldown: () =>
     request<RiskControlSettingsOut>('/api/v1/settings/risk-control/clear-cooldown', {
       method: 'POST',
+    }),
+
+  // Content Blocklist
+  getBlocklist: () => request<BlocklistSettingsOut>('/api/v1/settings/blocklist'),
+  updateBlocklist: (body: BlocklistSettingsPayload) =>
+    request<BlocklistSettingsOut>('/api/v1/settings/blocklist', {
+      method: 'PUT',
+      body: JSON.stringify(body),
+    }),
+  addBlockedAuthor: (author: string) =>
+    request<BlocklistSettingsOut>('/api/v1/settings/blocklist/authors', {
+      method: 'POST',
+      body: JSON.stringify({ author }),
     }),
 
   // Configuration Import / Export

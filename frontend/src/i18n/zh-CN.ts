@@ -751,6 +751,26 @@ export const zhCN = {
   'reports.degradedTextOnlyBadge': '多模态超限已自动降级为纯文本',
   'reports.previewInApp': '站内预览',
   'reports.previewNotFound': '该笔记暂未在本地库缓存，请点击原链接查看',
+
+  // Content Blocklist
+  'settings.tab.blocklist': '内容黑名单',
+  'blocklist.title': '作者与营销关键词黑名单',
+  'blocklist.subtitle': '在采集阶段与生成报告前自动过滤引流号、卖课广告帖或特定敏感词，节省抓取配额与 Token。',
+  'blocklist.enableLabel': '启用作者与关键词黑名单过滤',
+  'blocklist.authorsTitle': '屏蔽作者列表',
+  'blocklist.authorsHint': '精确匹配作者昵称或平台 ID（不区分大小写），可在笔记详情抽屉一键加入。',
+  'blocklist.authorPlaceholder': '输入作者昵称，回车或点击添加...',
+  'blocklist.emptyAuthors': '暂未屏蔽任何作者',
+  'blocklist.keywordsTitle': '屏蔽关键词列表',
+  'blocklist.keywordsHint': '标题或正文包含以下任一关键词的笔记将被直接跳过。',
+  'blocklist.keywordPlaceholder': '输入营销/广告关键词，回车或点击添加...',
+  'blocklist.emptyKeywords': '暂未设置屏蔽关键词',
+  'blocklist.saved': '黑名单配置已保存',
+  'noteDrawer.blockAuthorBtn': '屏蔽作者',
+  'noteDrawer.blockAuthorSuccess': '已将 @{{author}} 加入黑名单',
+  'common.add': '添加',
+  'common.loadFailed': '加载失败',
+  'common.saveFailed': '保存失败',
 } as const
 
 export type TranslationKey = keyof typeof zhCN

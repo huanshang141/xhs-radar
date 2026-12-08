@@ -24,6 +24,7 @@ from app.connectors.base import (
 )
 from app.connectors.registry import ConnectorRegistry
 from app.models.entities import CrawlRun, Note, PlatformCredential, Topic
+from app.services.blocklist import get_blocklist_settings, is_note_blocked
 from app.services.dedup import upsert_notes_for_topic
 from app.services.media_storage import download_note_images, existing_valid_local_images
 from app.services.risk_control import (
@@ -240,6 +241,7 @@ async def crawl_topic_by_id(
             max_notes = max(int(max_notes_override or topic.max_notes_per_run or 20), 1)
             cred_ctx = await build_credential_context(session, topic_platform)
             risk_cfg = await get_risk_control_settings(session)
+            blocklist_cfg = await get_blocklist_settings(session)
 
             # Check global cooldown circuit-breaker for live_api crawls
             if topic_mode == "live_api" and risk_cfg["enabled"]:
@@ -328,6 +330,7 @@ async def crawl_topic_by_id(
                 else None
             )
             skipped_stale = 0
+            skipped_blocked = 0
             per_kw_limit = min(max_notes, 20) if topic_mode == "live_api" else max_notes
 
             try:
@@ -352,6 +355,9 @@ async def crawl_topic_by_id(
                         for note in found:
                             if not note.matched_keyword:
                                 note.matched_keyword = kw
+                            if blocklist_cfg.get("enabled") and is_note_blocked(note, blocklist_cfg):
+                                skipped_blocked += 1
+                                continue
                             if age_cutoff is not None and note.published_at is not None:
                                 pub_utc = ensure_utc(note.published_at)
                                 if pub_utc is not None and pub_utc < age_cutoff:

@@ -680,7 +680,23 @@ export interface RiskControlSettingsOut extends RiskControlSettingsPayload {
   updated_at: string | null
 }
 
-export type ConfigSectionName = 'topics' | 'schedules' | 'prompts' | 'risk_control' | 'app_settings'
+export type ConfigSectionName =
+  | 'topics'
+  | 'schedules'
+  | 'prompts'
+  | 'risk_control'
+  | 'blocklist'
+  | 'app_settings'
+
+export interface BlocklistSettingsPayload {
+  enabled: boolean
+  blocked_authors: string[]
+  blocked_keywords: string[]
+}
+
+export interface BlocklistSettingsOut extends BlocklistSettingsPayload {
+  updated_at: string | null
+}
 
 export interface ConfigBundle {
   schema_version: number
@@ -692,6 +708,7 @@ export interface ConfigBundle {
   schedules: Array<Record<string, unknown>>
   prompts: Array<Record<string, unknown>>
   risk_control?: RiskControlSettingsPayload | null
+  blocklist?: BlocklistSettingsPayload | null
   app_settings?: { locale: AppLocale } | null
 }
 

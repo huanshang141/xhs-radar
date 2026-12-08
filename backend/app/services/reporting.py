@@ -24,6 +24,7 @@ from app.models.schemas import ReportItemOut, ReportOut, redact_sensitive_text
 from app.notifications.base import NotificationPayload
 from app.notifications.html_renderer import to_beijing_dt
 from app.notifications.registry import notification_registry
+from app.services.blocklist import get_blocklist_settings, is_note_blocked
 from app.services.prompts import get_app_locale, get_prompt_settings
 from app.services.trends import ensure_utc
 
@@ -71,7 +72,11 @@ async def select_report_candidates(
         )
     else:
         stmt = stmt.order_by(Note.latest_heat_score.desc(), Note.last_seen_at.desc())
-    return list((await session.execute(stmt)).scalars().all())
+    rows = list((await session.execute(stmt)).scalars().all())
+    blocklist_cfg = await get_blocklist_settings(session)
+    if blocklist_cfg.get("enabled"):
+        rows = [n for n in rows if not is_note_blocked(n, blocklist_cfg)]
+    return rows
 
 
 async def dispatch_report(

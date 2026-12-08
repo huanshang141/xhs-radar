@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import {
+  Ban,
   Bookmark,
   ExternalLink,
   Flame,
@@ -45,6 +46,7 @@ export function NoteDetailDrawer({
   const [detail, setDetail] = useState<NoteDetailResponse | null>(null)
   const [loading, setLoading] = useState(false)
   const [refreshing, setRefreshing] = useState(false)
+  const [blockingAuthor, setBlockingAuthor] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
   useEffect(() => {
@@ -97,6 +99,26 @@ export function NoteDetailDrawer({
       })
     } finally {
       setRefreshing(false)
+    }
+  }
+
+  const handleBlockAuthor = async () => {
+    if (!note?.author_name || blockingAuthor) return
+    setBlockingAuthor(true)
+    try {
+      await api.addBlockedAuthor(note.author_name)
+      pushToast({
+        title: t('noteDrawer.blockAuthorSuccess', { author: note.author_name }),
+        variant: 'success',
+      })
+    } catch (err) {
+      pushToast({
+        title: t('common.saveFailed'),
+        message: getErrorMessage(err),
+        variant: 'error',
+      })
+    } finally {
+      setBlockingAuthor(false)
     }
   }
   const chartData = [...snapshots]
@@ -212,6 +234,17 @@ export function NoteDetailDrawer({
               ))}
             </div>
             <div className="flex flex-wrap items-center gap-2">
+              {note.author_name && (
+                <button
+                  type="button"
+                  onClick={() => void handleBlockAuthor()}
+                  disabled={blockingAuthor}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-rose-200 bg-rose-50 px-3 py-1.5 text-xs font-semibold text-rose-700 transition hover:bg-rose-100 disabled:opacity-50"
+                >
+                  <Ban className="h-3.5 w-3.5" />
+                  {t('noteDrawer.blockAuthorBtn')}
+                </button>
+              )}
               <button
                 type="button"
                 onClick={handleRefreshNote}

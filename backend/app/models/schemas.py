@@ -905,7 +905,21 @@ class RiskControlSettingsOut(RiskControlSettingsPayload):
 # ---------------------------------------------------------------------------
 
 
-ConfigSectionName = Literal["topics", "schedules", "prompts", "risk_control", "app_settings"]
+ConfigSectionName = Literal["topics", "schedules", "prompts", "risk_control", "blocklist", "app_settings"]
+
+
+class BlocklistSettingsPayload(APIModel):
+    enabled: bool = True
+    blocked_authors: list[str] = Field(default_factory=list)
+    blocked_keywords: list[str] = Field(default_factory=list)
+
+
+class BlocklistSettingsOut(BlocklistSettingsPayload):
+    updated_at: datetime | None = None
+
+
+class BlocklistAuthorAddRequest(APIModel):
+    author: str = Field(min_length=1, max_length=120)
 
 
 class ConfigExportTopic(APIModel):
@@ -960,6 +974,7 @@ class ConfigBundle(APIModel):
     schedules: list[ConfigExportSchedule] = Field(default_factory=list)
     prompts: list[ConfigExportPrompt] = Field(default_factory=list)
     risk_control: RiskControlSettingsPayload | None = None
+    blocklist: BlocklistSettingsPayload | None = None
     app_settings: ConfigExportAppSettings | None = None
 
 

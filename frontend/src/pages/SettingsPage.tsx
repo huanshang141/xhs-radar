@@ -2,6 +2,7 @@ import React, { Suspense, lazy, useEffect, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import {
   ArrowLeftRight,
+  Ban,
   Bell,
   BrainCircuit,
   Cpu,
@@ -27,6 +28,9 @@ const ChannelsTab = lazy(() =>
 const RiskControlTab = lazy(() =>
   import('./settings/RiskControlTab').then((m) => ({ default: m.RiskControlTab })),
 )
+const BlocklistTab = lazy(() =>
+  import('./settings/BlocklistTab').then((m) => ({ default: m.BlocklistTab })),
+)
 const ConfigBackupTab = lazy(() =>
   import('./settings/ConfigBackupTab').then((m) => ({ default: m.ConfigBackupTab })),
 )
@@ -34,7 +38,15 @@ const ExtensionsTab = lazy(() =>
   import('./settings/ExtensionsTab').then((m) => ({ default: m.ExtensionsTab })),
 )
 
-type TabId = 'credentials' | 'llm' | 'prompts' | 'channels' | 'risk' | 'backup' | 'extensions'
+type TabId =
+  | 'credentials'
+  | 'llm'
+  | 'prompts'
+  | 'channels'
+  | 'risk'
+  | 'blocklist'
+  | 'backup'
+  | 'extensions'
 
 const TABS: Array<{
   id: TabId
@@ -46,6 +58,7 @@ const TABS: Array<{
   { id: 'prompts', labelKey: 'settings.tab.prompts', icon: MessageSquareCode },
   { id: 'channels', labelKey: 'settings.tab.channels', icon: Bell },
   { id: 'risk', labelKey: 'settings.tab.risk', icon: ShieldCheck },
+  { id: 'blocklist', labelKey: 'settings.tab.blocklist', icon: Ban },
   { id: 'backup', labelKey: 'settings.tab.backup', icon: ArrowLeftRight },
   { id: 'extensions', labelKey: 'settings.tab.extensions', icon: BrainCircuit },
 ]
@@ -111,6 +124,7 @@ export function SettingsPage() {
         {activeTab === 'prompts' && <PromptsTab />}
         {activeTab === 'channels' && <ChannelsTab />}
         {activeTab === 'risk' && <RiskControlTab />}
+        {activeTab === 'blocklist' && <BlocklistTab />}
         {activeTab === 'backup' && <ConfigBackupTab />}
         {activeTab === 'extensions' && <ExtensionsTab />}
       </Suspense>
