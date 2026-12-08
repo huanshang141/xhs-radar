@@ -56,6 +56,7 @@ class Settings(BaseSettings):
     MAX_IMAGE_FILE_BYTES: int = 10 * 1024 * 1024
     REPORT_MAX_IMAGES_PER_NOTE: int = 6
     REPORT_MAX_TOTAL_IMAGES: int = 40
+    LLM_IMAGE_MAX_DIMENSION: int = 4096
 
     # Optional Hy-Memory SDK configuration
     MEMORY_LLM_BASE_URL: str | None = None

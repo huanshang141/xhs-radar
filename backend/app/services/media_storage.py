@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import io
 import logging
 import os
 import random
@@ -11,6 +12,7 @@ from pathlib import Path
 from typing import Any
 
 import httpx
+from PIL import Image, ImageOps, UnidentifiedImageError
 
 from app.config import get_settings
 
@@ -206,3 +208,142 @@ async def download_note_images(
     if downloaded:
         return downloaded
     return existing_valid_local_images(existing_local_images)
+
+
+def _flatten_for_jpeg(img: Image.Image) -> Image.Image:
+    """Convert any PIL image mode (including alpha/palette) to opaque RGB for JPEG."""
+    if img.mode in ("RGBA", "LA") or (img.mode == "P" and "transparency" in img.info):
+        rgba = img.convert("RGBA")
+        background = Image.new("RGB", rgba.size, (255, 255, 255))
+        background.paste(rgba, mask=rgba.getchannel("A"))
+        return background
+    if img.mode != "RGB":
+        return img.convert("RGB")
+    return img
+
+
+def _encode_pil_image(
+    img: Image.Image,
+    target_mime: str,
+    *,
+    max_bytes: int | None,
+) -> tuple[bytes, str] | None:
+    """Encode a PIL image to bytes, falling back to JPEG compression if over max_bytes."""
+    normalized_mime = (target_mime or "image/webp").split(";", 1)[0].strip().lower()
+    if normalized_mime == "image/jpg":
+        normalized_mime = "image/jpeg"
+
+    buf = io.BytesIO()
+    if normalized_mime == "image/webp":
+        to_save = img
+        if img.mode == "P":
+            to_save = img.convert("RGBA" if "transparency" in img.info else "RGB")
+        elif img.mode == "CMYK" or img.mode not in ("RGB", "RGBA"):
+            to_save = img.convert("RGBA" if "A" in img.getbands() else "RGB")
+        to_save.save(buf, format="WEBP", quality=85, method=4)
+        out_mime = "image/webp"
+    elif normalized_mime == "image/jpeg":
+        _flatten_for_jpeg(img).save(buf, format="JPEG", quality=85, optimize=True)
+        out_mime = "image/jpeg"
+    elif normalized_mime == "image/png":
+        to_save = img.convert("RGB") if img.mode == "CMYK" else img
+        to_save.save(buf, format="PNG", optimize=True)
+        out_mime = "image/png"
+    else:
+        to_save = img.convert("RGBA" if ("A" in img.getbands() or "transparency" in img.info) else "RGB")
+        to_save.save(buf, format="WEBP", quality=85, method=4)
+        out_mime = "image/webp"
+
+    encoded = buf.getvalue()
+    if max_bytes is None or len(encoded) <= max_bytes:
+        return encoded, out_mime
+
+    rgb_img = _flatten_for_jpeg(img)
+    for quality in (80, 65, 50):
+        fallback_buf = io.BytesIO()
+        rgb_img.save(fallback_buf, format="JPEG", quality=quality, optimize=True)
+        fallback_bytes = fallback_buf.getvalue()
+        if len(fallback_bytes) <= max_bytes:
+            return fallback_bytes, "image/jpeg"
+
+    return None
+
+
+def prepare_image_for_llm(
+    raw_bytes: bytes,
+    mime_type: str,
+    *,
+    max_dimension: int | None = None,
+    max_bytes: int | None = None,
+) -> tuple[bytes, str, bool] | None:
+    """Ensure an image fits within LLM provider dimension/byte limits, resizing proportionally."""
+    if not raw_bytes:
+        return None
+
+    settings = get_settings()
+    max_dim = max(
+        1,
+        int(max_dimension if max_dimension is not None else settings.LLM_IMAGE_MAX_DIMENSION),
+    )
+    max_bytes_limit = (
+        int(max_bytes) if max_bytes is not None else int(settings.MAX_IMAGE_FILE_BYTES)
+    )
+
+    try:
+        with Image.open(io.BytesIO(raw_bytes)) as img:
+            width, height = img.size
+            if width <= max_dim and height <= max_dim:
+                if max_bytes_limit is None or len(raw_bytes) <= max_bytes_limit:
+                    return raw_bytes, mime_type, False
+                encoded = _encode_pil_image(img, mime_type, max_bytes=max_bytes_limit)
+                if encoded is None:
+                    logger.warning(
+                        "Skipped image exceeding max_bytes (%d > %d) even after re-encoding",
+                        len(raw_bytes),
+                        max_bytes_limit,
+                    )
+                    return None
+                return encoded[0], encoded[1], True
+
+            if getattr(img, "is_animated", False):
+                img.seek(0)
+            transposed = ImageOps.exif_transpose(img)
+            width, height = transposed.size
+            if width <= max_dim and height <= max_dim:
+                if max_bytes_limit is None or len(raw_bytes) <= max_bytes_limit:
+                    return raw_bytes, mime_type, False
+                encoded = _encode_pil_image(transposed, mime_type, max_bytes=max_bytes_limit)
+                if encoded is None:
+                    return None
+                return encoded[0], encoded[1], True
+
+            scale = max_dim / max(width, height)
+            new_w = max(1, min(max_dim, round(width * scale)))
+            new_h = max(1, min(max_dim, round(height * scale)))
+            resized = transposed.resize((new_w, new_h), Image.Resampling.LANCZOS)
+            encoded = _encode_pil_image(resized, mime_type, max_bytes=max_bytes_limit)
+            if encoded is None:
+                logger.warning(
+                    "Skipped oversized image (%dx%d) that could not fit within %d bytes",
+                    width,
+                    height,
+                    max_bytes_limit,
+                )
+                return None
+
+            out_bytes, out_mime = encoded
+            logger.info(
+                "Resized oversized LLM image from %dx%d to %dx%d (%s -> %s, %d -> %d bytes)",
+                width,
+                height,
+                new_w,
+                new_h,
+                mime_type,
+                out_mime,
+                len(raw_bytes),
+                len(out_bytes),
+            )
+            return out_bytes, out_mime, True
+    except (UnidentifiedImageError, OSError, ValueError, Image.DecompressionBombError) as exc:
+        logger.warning("Skipped unreadable or invalid image (%s): %s", mime_type, exc)
+        return None

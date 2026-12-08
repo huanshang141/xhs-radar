@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import io
 import json
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -10,6 +11,7 @@ from typing import Any
 import httpx
 import pytest
 from httpx import AsyncClient
+from PIL import Image
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -19,9 +21,15 @@ from app.connectors.registry import ConnectorRegistry
 from app.llm.anthropic_compat import AnthropicCompatibleAdapter
 from app.llm.base import LLMError
 from app.llm.openai_compat import OpenAICompatibleAdapter
+from app.llm.summarizer import TopicSummarizer
 from app.models.entities import LLMProvider, Note, PlatformCredential, Topic
 from app.services.crawler import crawl_topic_by_id, reset_crawler_runtime_state
-from app.services.media_storage import download_note_images, resolve_local_image_path
+from app.services.media_storage import (
+    download_note_images,
+    get_media_root,
+    prepare_image_for_llm,
+    resolve_local_image_path,
+)
 
 # Minimal valid 1x1 PNG bytes
 PNG_1X1_BYTES = base64.b64decode(
@@ -496,6 +504,99 @@ async def test_multimodal_adapters_usage_and_report_generation(
     meta = rep_resp.json()["structured_json"]["analysis_meta"]
     assert meta["include_images_requested"] is True
     assert meta["images_sent_count"] == 1
+    assert meta["images_resized_count"] == 0
     assert meta["images_total_bytes"] == len(PNG_1X1_BYTES)
     assert meta["notes_with_images_count"] == 1
     assert meta["llm_usage"]["total_tokens"] == 1450
+
+
+def _make_pil_bytes(width: int, height: int, fmt: str) -> bytes:
+    buf = io.BytesIO()
+    img = Image.new("RGB", (width, height), color=(120, 180, 220))
+    img.save(buf, format=fmt)
+    return buf.getvalue()
+
+
+def test_prepare_image_for_llm_downscales_oversized_and_preserves_valid() -> None:
+    reset_settings_cache()
+
+    # 1. Tall image (1080 x 9555 WebP — exact production failure) -> (463, 4096)
+    tall_bytes = _make_pil_bytes(1080, 9555, "WEBP")
+    tall_res = prepare_image_for_llm(tall_bytes, "image/webp", max_dimension=4096)
+    assert tall_res is not None
+    out_bytes, out_mime, was_resized = tall_res
+    assert was_resized is True
+    assert out_mime == "image/webp"
+    with Image.open(io.BytesIO(out_bytes)) as out_img:
+        assert out_img.size == (463, 4096)
+
+    # 2. Wide image (6000 x 2000 JPEG) -> (4096, 1365)
+    wide_bytes = _make_pil_bytes(6000, 2000, "JPEG")
+    wide_res = prepare_image_for_llm(wide_bytes, "image/jpeg", max_dimension=4096)
+    assert wide_res is not None
+    w_bytes, w_mime, w_resized = wide_res
+    assert w_resized is True
+    assert w_mime == "image/jpeg"
+    with Image.open(io.BytesIO(w_bytes)) as w_img:
+        assert w_img.size == (4096, 1365)
+
+    # 3. Image within limits (4096 x 2000 PNG and 1x1 PNG) -> untouched original bytes
+    ok_bytes = _make_pil_bytes(4096, 2000, "PNG")
+    ok_res = prepare_image_for_llm(ok_bytes, "image/png", max_dimension=4096)
+    assert ok_res == (ok_bytes, "image/png", False)
+    assert prepare_image_for_llm(PNG_1X1_BYTES, "image/png", max_dimension=4096) == (
+        PNG_1X1_BYTES,
+        "image/png",
+        False,
+    )
+
+    # 4. Corrupt / non-image bytes -> None
+    assert prepare_image_for_llm(b"not an image at all", "image/webp") is None
+    assert prepare_image_for_llm(b"", "image/png") is None
+
+
+def test_summarizer_resizes_oversized_and_skips_corrupt_images() -> None:
+    reset_settings_cache()
+    root = get_media_root()
+    note_dir = root / "notes" / "xiaohongshu" / "oversized_note_1"
+    note_dir.mkdir(parents=True, exist_ok=True)
+
+    oversized_path = note_dir / "img_00.webp"
+    oversized_path.write_bytes(_make_pil_bytes(1080, 9555, "WEBP"))
+    corrupt_path = note_dir / "img_01.webp"
+    corrupt_path.write_bytes(b"corrupt-payload")
+    valid_path = note_dir / "img_02.png"
+    valid_path.write_bytes(PNG_1X1_BYTES)
+
+    now = datetime.now(UTC)
+    note = Note(
+        platform="xiaohongshu",
+        platform_note_id="oversized_note_1",
+        title="超长图测试",
+        content="正文",
+        note_url="https://www.xiaohongshu.com/explore/oversized_note_1",
+        local_images_json=[
+            {"index": 0, "rel_path": oversized_path.relative_to(root).as_posix(), "mime_type": "image/webp"},
+            {"index": 1, "rel_path": corrupt_path.relative_to(root).as_posix(), "mime_type": "image/webp"},
+            {"index": 2, "rel_path": valid_path.relative_to(root).as_posix(), "mime_type": "image/png"},
+        ],
+        first_seen_at=now,
+        last_seen_at=now,
+    )
+
+    summarizer = TopicSummarizer()
+    messages = summarizer.build_messages("测试主题", [note], include_images=True)
+    assert summarizer.last_analysis_meta["images_sent_count"] == 2
+    assert summarizer.last_analysis_meta["images_resized_count"] == 1
+    assert summarizer.last_analysis_meta["notes_with_images_count"] == 1
+
+    user_blocks = messages[1]["content"]
+    img_blocks = [b for b in user_blocks if isinstance(b, dict) and b.get("type") == "image_base64"]
+    assert len(img_blocks) == 2
+
+    decoded_first = base64.b64decode(img_blocks[0]["data"])
+    with Image.open(io.BytesIO(decoded_first)) as img0:
+        assert max(img0.size) <= 4096
+        assert img0.size == (463, 4096)
+
+    assert base64.b64decode(img_blocks[1]["data"]) == PNG_1X1_BYTES

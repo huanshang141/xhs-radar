@@ -16,6 +16,7 @@ dependencies = [
     "croniter>=3.0.3",
     "xhshow>=0.2.0",
     "segno>=1.6.1",
+    "pillow>=11.0.0",
 ]
 
 [dependency-groups]

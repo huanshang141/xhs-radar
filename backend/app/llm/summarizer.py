@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import json
+import logging
 import re
 from collections.abc import Sequence
 from datetime import UTC
@@ -13,7 +14,7 @@ from zoneinfo import ZoneInfo
 from app.config import get_settings
 from app.llm.base import LLMError, LLMProviderAdapter, TopicSummaryOutput
 from app.models.entities import Note
-from app.services.media_storage import resolve_local_image_path
+from app.services.media_storage import prepare_image_for_llm, resolve_local_image_path
 from app.services.prompts import (
     DEFAULT_SYSTEM_PROMPT_ZH,
     DEFAULT_USER_PROMPT_TEMPLATE_ZH,
@@ -55,6 +56,7 @@ def extract_json_payload(raw_text: str) -> dict[str, Any]:
 
 
 _SHANGHAI_TZ = ZoneInfo("Asia/Shanghai")
+logger = logging.getLogger(__name__)
 
 
 def _fmt_local_dt(dt: Any) -> str:
@@ -90,9 +92,11 @@ class TopicSummarizer:
             else int(settings.REPORT_MAX_TOTAL_IMAGES)
         )
         max_bytes = int(settings.MAX_IMAGE_FILE_BYTES)
+        max_dim = int(settings.LLM_IMAGE_MAX_DIMENSION)
 
         blocks: list[dict[str, Any]] = []
         images_sent = 0
+        images_resized = 0
         total_bytes = 0
         notes_with_images = 0
 
@@ -124,9 +128,25 @@ class TopicSummarizer:
                 if images_sent >= total_cap:
                     break
                 raw_bytes = path.read_bytes()
-                if not raw_bytes or len(raw_bytes) > max_bytes:
+                if not raw_bytes:
                     continue
-                b64 = base64.b64encode(raw_bytes).decode("ascii")
+                prepared = prepare_image_for_llm(
+                    raw_bytes,
+                    mime,
+                    max_dimension=max_dim,
+                    max_bytes=max_bytes,
+                )
+                if prepared is None:
+                    logger.warning(
+                        "Skipped invalid or oversized image %s for note %s",
+                        path.name,
+                        note.platform_note_id,
+                    )
+                    continue
+                final_bytes, final_mime, was_resized = prepared
+                if was_resized:
+                    images_resized += 1
+                b64 = base64.b64encode(final_bytes).decode("ascii")
                 blocks.append(
                     {
                         "type": "text",
@@ -139,12 +159,12 @@ class TopicSummarizer:
                 blocks.append(
                     {
                         "type": "image_base64",
-                        "mime_type": mime,
+                        "mime_type": final_mime,
                         "data": b64,
                     }
                 )
                 images_sent += 1
-                total_bytes += len(raw_bytes)
+                total_bytes += len(final_bytes)
                 note_added += 1
 
             if note_added > 0:
@@ -152,6 +172,7 @@ class TopicSummarizer:
 
         return blocks, {
             "images_sent_count": images_sent,
+            "images_resized_count": images_resized,
             "images_total_bytes": total_bytes,
             "notes_with_images_count": notes_with_images,
         }
@@ -227,6 +248,7 @@ class TopicSummarizer:
         user_content: Any = user_text
         img_stats = {
             "images_sent_count": 0,
+            "images_resized_count": 0,
             "images_total_bytes": 0,
             "notes_with_images_count": 0,
         }
@@ -511,6 +533,7 @@ class TopicSummarizer:
             self.last_analysis_meta = {
                 "include_images_requested": include_images,
                 "images_sent_count": 0,
+                "images_resized_count": 0,
                 "images_total_bytes": 0,
                 "notes_with_images_count": 0,
                 "llm_usage": None,
@@ -540,6 +563,7 @@ class TopicSummarizer:
                 self.last_analysis_meta = {
                     "include_images_requested": include_images,
                     "images_sent_count": 0,
+                    "images_resized_count": 0,
                     "images_total_bytes": 0,
                     "notes_with_images_count": 0,
                     "llm_usage": None,
